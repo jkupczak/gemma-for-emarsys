@@ -188,152 +188,296 @@ e-side-navigation ui5-side-navigation-ds-nav {
 
 
 .gem-welcome-modal {
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
     background: rgba(0, 0, 0, 0.7);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
-.gem-welcome-modal b, 
-.gem-welcome-modal strong {
-    font-weight: 900;
-}
-.gem-welcome-modal-content {
-    background: var(--token-box-default-background, #ffffff);
-    border-radius: 12px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-    max-width: 1240px;
-    max-height: 80vh;
-    margin: 20px;
-    position: relative;
-    display: flex;
-    flex-direction: row;
-    overflow: hidden;
+.gem-welcome-guide-panel {
+    width: min(1080px, calc(100vw - 32px));
+    max-height: min(88vh, calc(100vh - 48px));
+    min-height: 0;
 }
 
-.gem-welcome-modal-header {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    padding: 30px 40px 25px;
-    text-align: center;
-    width: 300px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-}
-
-.gem-welcome-modal-header h2 {
-    margin: 0 0 10px 0;
-    font-size: 28px;
-    font-weight: 700;
-}
-
-.gem-welcome-modal-header p {
-    margin: 0;
-    font-size: 16px;
-    opacity: 0.9;
-}
-
-.gem-welcome-modal-body {
-    padding: 30px 40px;
-    overflow-y: auto;
+.gem-welcome-guide-panel .gem-welcome-guide-layout {
     flex: 1;
     min-height: 0;
 }
 
-.gem-welcome-modal-body h3 {
-    margin: 0 0 20px 0;
-    color: var(--token-font-default, #333333);
-    font-size: 20px;
-    font-weight: 600;
+.gem-welcome-guide-panel__title {
+    font-weight: 700;
+    font-size: 18px;
+    line-height: 1.3;
+    color: var(--token-font-default, #111);
 }
 
-.gem-welcome-modal-features {
-    list-style: none;
-    padding: 0;
-    margin: 0;
+.gem-welcome-guide-panel__subtitle {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--token-font-muted, #667085);
+    font-weight: 400;
 }
 
-.gem-welcome-modal-features li {
-    margin-bottom: 16px;
-    padding-left: 24px;
-    position: relative;
-    line-height: 1.5;
-    color: var(--token-font-default, #333333);
-}
-
-.gem-welcome-modal-features li b {
-    font-weight: 800;
-}
-
-.gem-welcome-modal-features li:before {
-    content: "✨";
-    position: absolute;
-    left: 0;
-    top: 0;
-    font-size: 16px;
-}
-
-.gem-welcome-modal-features-sublist {
-    list-style: none;
-    padding: 0;
-    margin: 8px 0 0 0;
-}
-
-.gem-welcome-modal-features-sublist li {
-    margin-bottom: 6px;
-    padding-left: 20px;
-    position: relative;
-    line-height: 1.4;
-    color: var(--token-font-default, #666666);
-    font-size: 14px;
-}
-
-.gem-welcome-modal-features-sublist li:before {
-    content: "•";
-    position: absolute;
-    left: 8px;
-    top: 0;
-    font-size: 12px;
-    color: var(--token-font-default, #999999);
-}
-
-.gem-welcome-modal-footer {
-    text-align: center;
-}
-
-.gem-welcome-modal h5 {
-    font-size: 1em !important;
-}
-
-.gem-welcome-modal-button {
-    background: white;
-    color: black;
-    border: none;
-    padding: 12px 30px;
-    border-radius: 25px;
-    font-size: 16px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.gem-welcome-modal-button:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 25px rgba(102, 126, 234, 0.3);
-}
-
-.gem-welcome-modal .gem-welcome-modal-features {
+.gem-welcome-guide-layout {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0px, 1fr));
+    grid-template-columns: 200px minmax(0, 1fr);
+    min-height: 0;
+    flex: 1;
+    border-top: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+    border-bottom: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+}
+
+.gem-welcome-toc {
+    border-right: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+    background: var(--token-box-alternate-background, #f7f7f7);
+    min-height: 0;
+}
+
+.gem-welcome-toc__inner {
+    position: sticky;
+    top: 0;
+    max-height: min(58vh, calc(88vh - 180px));
+    overflow: auto;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.gem-welcome-toc__link {
+    display: block;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--token-font-default, #333);
+    text-decoration: none;
+    border: 1px solid transparent;
+}
+
+.gem-welcome-toc__link:hover {
+    background: var(--token-box-default-background, #fff);
+    border-color: var(--token-box-default-border, rgba(0, 0, 0, 0.08));
+}
+
+.gem-welcome-toc__link--whats-new {
+    font-weight: 600;
+}
+
+.gem-welcome-toc__link--disabled {
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+.gem-welcome-guide-main {
+    padding: 16px 18px 20px;
+    overflow: auto;
+    max-height: min(58vh, calc(88vh - 180px));
+    min-height: 0;
+}
+
+.gem-welcome-intro {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--token-font-default, #444);
+}
+
+.gem-welcome-search-wrap {
+    display: block;
+    margin-bottom: 16px;
+}
+
+.gem-welcome-search-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: var(--token-font-muted, #667085);
+}
+
+.gem-welcome-search {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.gem-welcome-search-empty {
+    margin: 0 0 16px;
+    font-size: 13px;
+    color: var(--token-font-muted, #667085);
+}
+
+.gem-welcome-section {
+    margin-bottom: 28px;
+    scroll-margin-top: 8px;
+}
+
+.gem-welcome-section__title {
+    margin: 0 0 12px;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--token-font-default, #222);
+}
+
+.gem-welcome-section--whats-new {
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.12));
+    background: var(--token-background-faint, #f9fafb);
+}
+
+.gem-welcome-whats-new {
+    margin: 0;
+    padding-left: 1.15rem;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--token-font-default, #333);
+}
+
+.gem-welcome-whats-new li {
+    margin-bottom: 8px;
+}
+
+.gem-welcome-whats-new li:last-child {
+    margin-bottom: 0;
+}
+
+.gem-welcome-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
 }
 
-.gem-welcome-modal .gem-welcome-modal-features li b:first-child {
-    display: block;
-    margin-bottom: 10px;
+.gem-welcome-card {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+    background: var(--token-box-default-background, #fff);
+}
+
+.gem-welcome-card__title {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--token-font-default, #111);
+}
+
+.gem-welcome-card__body {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--token-font-default, #444);
+}
+
+.gem-welcome-card__body code {
+    font-size: 12px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--token-background-faint, #f3f4f6);
+}
+
+.gem-welcome-shortcut-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+}
+
+.gem-welcome-shortcut-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--token-font-default, #444);
+}
+
+.gem-welcome-kbd {
+    display: inline-block;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--token-input-border, #d0d5dd);
+    background: var(--token-input-background, #fff);
+    color: var(--token-font-default, #222);
+    white-space: nowrap;
+}
+
+.gem-welcome-guide-footer {
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-end;
+}
+
+.gem-welcome-guide-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex: 1 1 100%;
+}
+
+.gem-welcome-guide-footer__primary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.gem-welcome-modal__panel {
+    display: flex;
+    flex-direction: column;
+}
+
+@media (max-width: 900px) {
+    .gem-welcome-guide-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .gem-welcome-toc {
+        border-right: none;
+        border-bottom: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+    }
+
+    .gem-welcome-toc__inner {
+        position: static;
+        max-height: none;
+        flex-direction: row;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 10px 12px;
+    }
+
+    .gem-welcome-toc__link {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    .gem-welcome-guide-main {
+        max-height: none;
+    }
+
+    .gem-welcome-cards,
+    .gem-welcome-shortcut-list {
+        grid-template-columns: 1fr;
+    }
+
+    .gem-welcome-guide-footer__primary {
+        width: 100%;
+        margin-left: 0;
+        justify-content: stretch;
+    }
+
+    .gem-welcome-guide-footer__primary .e-btn {
+        flex: 1 1 auto;
+    }
 }
 /* ------------------------------------------------------------------------------------------------ */
 /* Emarsys Icon Styles */
@@ -366,6 +510,7 @@ gem-e-icon {
 .e-btn-onlyicon .gem-e-icon {
     margin: -2px 0 0;
 }
+
 .e-btn .gem-e-icon {
     color: var(--token-button-default-text);
 }
@@ -1043,6 +1188,68 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     background: var(--token-action-selected-backgroundHover, #eee);
 }
 
+.gem-bookmarks-add-url-btn {
+    width: 100%;
+    border: 1px solid var(--token-box-default-border, #ccc);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--token-box-default-text, #333);
+    font-size: 13px;
+    padding: 7px 12px;
+    cursor: pointer;
+}
+
+.gem-bookmarks-add-url-btn:hover {
+    background: var(--token-action-selected-backgroundHover, #eee);
+}
+
+.gem-bookmarks-add-url-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px 12px;
+    border-bottom: 1px solid var(--token-box-default-border, #e0e0e0);
+    background: var(--token-box-alternate-background, #f7f7f7);
+}
+
+.gem-bookmarks-add-url-form[hidden] {
+    display: none !important;
+}
+
+.gem-bookmarks-add-url-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--token-font-muted, #667085);
+}
+
+.gem-bookmarks-add-url-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.gem-bookmarks-add-url-save {
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+    border: none;
+    background: var(--token-primary-600, #6366f1);
+    color: #fff;
+}
+
+.gem-bookmarks-add-url-cancel {
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid var(--token-box-default-border, #ccc);
+    background: transparent;
+    color: var(--token-box-default-text, #333);
+}
+
 .gem-bookmarks-panel-content {
     flex: 1;
     min-height: 0;
@@ -1064,7 +1271,7 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: var(--token-font-muted, #666);
+    color: var(--token-box-default-text, #333);
 }
 
 .gem-bookmarks-row {
@@ -1106,39 +1313,55 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
 .gem-bookmarks-row-main {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.gem-bookmarks-row-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
 }
 
 .gem-bookmarks-title-btn {
+    flex: 1;
+    min-width: 0;
     display: block;
-    width: 100%;
     text-align: left;
     background: none;
     border: none;
     padding: 0;
     margin: 0;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
     line-height: 1.35;
-    color: var(--token-link-default-text, var(--token-primary-default, #5b738b));
+    color: var(--token-box-default-text, #333);
     cursor: pointer;
     word-break: break-word;
 }
 
 .gem-bookmarks-title-btn:hover {
+    color: var(--token-link-default-text, var(--token-primary-default, #5b738b));
     text-decoration: underline;
 }
 
 .gem-bookmarks-subtitle {
     display: block;
-    margin-top: 3px;
+    width: 100%;
+    min-width: 0;
     font-size: 11px;
     line-height: 1.35;
     color: var(--token-font-muted, #666);
-    word-break: break-all;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .gem-bookmarks-title-input {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     box-sizing: border-box;
     border: 1px solid var(--token-box-default-border, #ccc);
     border-radius: 4px;
@@ -1152,7 +1375,9 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
 .gem-bookmarks-row-actions {
     display: flex;
     flex-shrink: 0;
+    align-items: flex-start;
     gap: 2px;
+    margin-top: 1px;
 }
 
 .gem-bookmarks-pin-btn,
@@ -1166,10 +1391,28 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     line-height: 1;
     color: var(--token-box-default-text, #666);
     border-radius: 4px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.12s ease, visibility 0.12s ease;
 }
 
 .gem-bookmarks-pin-btn--active {
     color: var(--token-topaz-500, #d97706);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.gem-bookmarks-row:hover .gem-bookmarks-pin-btn,
+.gem-bookmarks-row:focus-within .gem-bookmarks-pin-btn,
+.gem-bookmarks-row:hover .gem-bookmarks-rename-btn,
+.gem-bookmarks-row:focus-within .gem-bookmarks-rename-btn,
+.gem-bookmarks-row:hover .gem-bookmarks-delete-btn,
+.gem-bookmarks-row:focus-within .gem-bookmarks-delete-btn {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
 }
 
 .gem-bookmarks-pin-btn:hover,
@@ -1222,13 +1465,8 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
 }
 
 .gem-recent-campaigns-panel--preview-open {
-    width: 1080px;
-    max-width: min(1080px, 100vw);
-}
-
-.gem-recent-campaigns-panel--preview-open .gem-recent-campaigns-panel-main {
-    flex: 0 0 400px;
-    width: 400px;
+    width: 1300px;
+    max-width: min(1300px, 100vw);
 }
 
 .gem-recent-campaigns-preview-column {

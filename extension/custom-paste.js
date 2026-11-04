@@ -210,6 +210,90 @@
     return null;
   }
 
+  function unwrapElement(node) {
+    const parent = node.parentNode;
+    if (!parent) return;
+    while (node.firstChild) {
+      parent.insertBefore(node.firstChild, node);
+    }
+    parent.removeChild(node);
+  }
+
+  /** True when an inline font-weight value negates semantic bold (e.g. Docs export). */
+  function fontWeightDeclIsNonBold(raw) {
+    const v = String(raw || "").trim().toLowerCase();
+    if (!v) return false;
+    if (v === "normal" || v === "lighter" || v === "initial" || v === "unset" || v === "revert") {
+      return true;
+    }
+    if (v === "bold" || v === "bolder") return false;
+    const numMatch = v.match(/^(\d{2,3})/);
+    if (numMatch) {
+      const n = parseInt(numMatch[1], 10);
+      if (!Number.isNaN(n) && n <= 450) return true;
+    }
+    return false;
+  }
+
+  function stripFontWeightFromStyle(node) {
+    const style = node.getAttribute("style");
+    if (!style) return false;
+    let changed = false;
+    const next = style
+      .replace(/font-weight\s*:\s*[^;]+;?/gi, () => {
+        changed = true;
+        return "";
+      })
+      .replace(/\s*;\s*;/g, ";")
+      .replace(/^\s*;\s*|\s*;\s*$/g, "")
+      .trim();
+    if (!changed) return false;
+    if (next) node.setAttribute("style", next);
+    else node.removeAttribute("style");
+    return true;
+  }
+
+  function inlineStyleHasNonBoldFontWeight(node) {
+    const style = node.getAttribute && node.getAttribute("style");
+    if (!style) return false;
+    const match = style.match(/font-weight\s*:\s*([^;]+)/i);
+    if (!match) return false;
+    return fontWeightDeclIsNonBold(match[1]);
+  }
+
+  /**
+   * Google Docs and similar sources wrap text in <b>/<strong> but set font-weight:normal/400
+   * on the tag or inner spans. Strip those overrides and unwrap fake bold containers.
+   */
+  function normalizeFakeBoldWrappers(root) {
+    if (!root || !root.querySelectorAll) return;
+    const boldNodes = root.querySelectorAll("b, strong, B, STRONG");
+    if (!boldNodes.length) return;
+
+    const list = Array.from(boldNodes);
+    list.reverse().forEach((boldEl) => {
+      if (!boldEl.parentNode) return;
+
+      let shouldUnwrap = inlineStyleHasNonBoldFontWeight(boldEl);
+
+      const styledInside = boldEl.querySelectorAll("[style]");
+      styledInside.forEach((node) => {
+        if (inlineStyleHasNonBoldFontWeight(node)) {
+          shouldUnwrap = true;
+          stripFontWeightFromStyle(node);
+        }
+      });
+
+      if (inlineStyleHasNonBoldFontWeight(boldEl)) {
+        stripFontWeightFromStyle(boldEl);
+      }
+
+      if (shouldUnwrap) {
+        unwrapElement(boldEl);
+      }
+    });
+  }
+
   function sanitizeHTML(html, options) {
     const opts = options || {};
     const allowAnchor =
@@ -233,6 +317,8 @@
       while (commentWalker.nextNode()) comments.push(commentWalker.currentNode);
       comments.forEach((c) => c && c.remove && c.remove());
     } catch (_) {}
+
+    normalizeFakeBoldWrappers(container);
   
     const allowedTags = new Set(["SPAN", "BR"]); // always allow SPAN/BR (tokens + line breaks)
     if (config.allowBold) {

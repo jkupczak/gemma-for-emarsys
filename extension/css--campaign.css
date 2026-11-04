@@ -1230,6 +1230,60 @@ vce-code-editor-toolbar .code-editor-toolbar-container {
     text-align: center;
 }
 
+.gem-session-expired-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, 0.62);
+    pointer-events: auto;
+}
+
+.gem-session-expired-overlay[hidden] {
+    display: none !important;
+}
+
+html.gem-session-expired-overlay-visible {
+    overflow: hidden;
+}
+
+.gem-session-expired-overlay__panel {
+    width: min(520px, calc(100vw - 48px));
+    padding: 28px 28px 24px;
+    border-radius: 10px;
+    background: var(--token-box-default-background, #fff);
+    color: var(--token-text-default, #1f1f1f);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+}
+
+.gem-session-expired-overlay__title {
+    margin: 0 0 12px;
+    font-size: 20px;
+    line-height: 1.35;
+    font-weight: 700;
+}
+
+.gem-session-expired-overlay__body {
+    margin: 0 0 24px;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--token-text-secondary, #5f6368);
+}
+
+.gem-session-expired-overlay__actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.gem-session-expired-overlay__refresh {
+    min-width: 140px;
+}
+
 .gem-stale-tab-backdrop {
     position: fixed;
     inset: 0;

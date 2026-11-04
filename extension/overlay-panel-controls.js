@@ -477,6 +477,7 @@ function syncCompactEmailToolsFeatureMenuItems() {
 
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-mobile-preview-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-link-highlight-toggle]'));
+  applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-text-hints-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-alt-text-preview-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-targeting-preview-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-highlight-editables-toggle]'));
@@ -484,6 +485,11 @@ function syncCompactEmailToolsFeatureMenuItems() {
   setCompactEmailToolsMenuItemIndicator(
     menu.querySelector('[data-gem-link-highlight-toggle]'),
     typeof window.gemIsLinkHighlightPreviewActive === 'function' && window.gemIsLinkHighlightPreviewActive()
+  );
+
+  setCompactEmailToolsMenuItemIndicator(
+    menu.querySelector('[data-gem-text-hints-toggle]'),
+    typeof window.gemIsTextHintsPreviewActive === 'function' && window.gemIsTextHintsPreviewActive()
   );
 
   setCompactEmailToolsMenuItemIndicator(
@@ -822,6 +828,8 @@ function setupCompactEmailToolsFeatureMenuSync() {
         'gemLinkHighlightShowUrls',
         'gemAltTextPreviewOverlayActive',
         'gemAltTextPreviewEnabled',
+        'gemTextHintsOverlayActive',
+        'gemTextHintsPreviewEnabled',
         'gemBlockTargetingPreviewEnabled',
         'fullscreenActive'
       ];
@@ -951,6 +959,13 @@ window.gemRunCampaignMenuCommand = function gemRunCampaignMenuCommand(commandId)
       if (isCompactEmailToolsInboxBlocked()) return false;
       if (typeof window.gemToggleAltTextPreview === 'function') {
         window.gemToggleAltTextPreview();
+      }
+      syncCompactEmailToolsFeatureMenuItems();
+      return true;
+    case 'campaign:text-hints':
+      if (isCompactEmailToolsInboxBlocked()) return false;
+      if (typeof window.gemToggleTextHintsPreview === 'function') {
+        window.gemToggleTextHintsPreview();
       }
       syncCompactEmailToolsFeatureMenuItems();
       return true;
@@ -1662,6 +1677,21 @@ function setupCompactEmailToolsOverflowMenu(dropdownContainer) {
     syncCompactEmailToolsFeatureMenuItems();
   });
 
+  const textHintsItem = makeCompactEmailToolsToggleMenuItem('Toggle Text Hints', {
+    withIndicator: true,
+    indicatorOnLeft: true,
+    dataAttr: 'data-gem-text-hints-toggle'
+  });
+  markCompactEmailToolsMenuItemDimWhenIdle(textHintsItem);
+  textHintsItem.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isCompactEmailToolsInboxBlocked()) return;
+    if (typeof window.gemToggleTextHintsPreview === 'function') {
+      window.gemToggleTextHintsPreview();
+    }
+    syncCompactEmailToolsFeatureMenuItems();
+  });
+
   const altTextPreviewItem = makeCompactEmailToolsToggleMenuItem('Highlight ALT Text', {
     withIndicator: true,
     indicatorOnLeft: true,
@@ -1766,6 +1796,7 @@ function setupCompactEmailToolsOverflowMenu(dropdownContainer) {
   featuresColumn.appendChild(focusEditorItem);
   featuresColumn.appendChild(editorModeDivider);
   featuresColumn.appendChild(mobilePreviewItem);
+  featuresColumn.appendChild(textHintsItem);
   featuresColumn.appendChild(linkHighlightItem);
   featuresColumn.appendChild(altTextPreviewItem);
   featuresColumn.appendChild(targetingPreviewItem);
@@ -4759,6 +4790,98 @@ function initializeOverlayPanelControls() {
       return { cmEl, cmInstance: null, value: normalizeRecentImageUrlCandidate(value) || '' };
     }
 
+    function updateImagePropertiesFooterFavoriteButton(modal, container) {
+      const footer = findImagePropertiesDialogFooter(modal, container);
+      const btn = footer && footer.querySelector('.gem-image-properties-fav-btn');
+      if (!btn) return;
+      pinImagePropertiesFooterFavoriteButtonFirst(footer, btn);
+      const url = getActiveImageUrlCodeMirror(modal).value;
+      btn.disabled = !url;
+      if (!url) {
+        btn.classList.remove('gem-image-properties-fav-btn--favorited');
+        btn.setAttribute('aria-label', 'Add favorite image');
+        btn.setAttribute('title', 'Add favorite image');
+        return;
+      }
+      getFavoriteImages((favList) => {
+        const favSet = new Set((Array.isArray(favList) ? favList : []).map((x) => x && x.url).filter(Boolean));
+        const isFav = favSet.has(url);
+        btn.classList.toggle('gem-image-properties-fav-btn--favorited', isFav);
+        const label = isFav ? 'Edit favorite image metadata' : 'Add favorite image';
+        btn.setAttribute('aria-label', label);
+        btn.setAttribute('title', label);
+      });
+    }
+
+    function findImagePropertiesDialogFooter(modal, container) {
+      const dialogActive =
+        (container && container.closest && container.closest('.gem-enhanced-image-properties-dialog')) ||
+        (container && container.closest && container.closest('.e-dialog-active')) ||
+        (modal && modal.querySelector && modal.querySelector('.gem-enhanced-image-properties-dialog.e-dialog-active')) ||
+        (modal && modal.querySelector && modal.querySelector('.e-dialog-active')) ||
+        modal;
+      if (!dialogActive || !dialogActive.querySelector) return null;
+      return (
+        dialogActive.querySelector(':scope > .e-dialog__footer') ||
+        dialogActive.querySelector('.e-dialog__footer') ||
+        (container && container.querySelector('.e-dialog__footer'))
+      );
+    }
+
+    function pinImagePropertiesFooterFavoriteButtonFirst(footer, btn) {
+      if (!footer || !btn || !btn.isConnected || !footer.isConnected) return;
+      if (footer.firstElementChild !== btn) {
+        footer.insertBefore(btn, footer.firstElementChild || null);
+      }
+    }
+
+    function ensureImagePropertiesFooterFavoriteButton(modal, container) {
+      const footer = findImagePropertiesDialogFooter(modal, container);
+      if (!footer) return;
+
+      footer.classList.add('gem-image-properties-footer');
+
+      let btn = footer.querySelector('.gem-image-properties-fav-btn');
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'e-btn e-btn-borderless e-btn-onlyicon gem-image-properties-fav-btn';
+        btn.innerHTML =
+          '<e-icon icon="star"><div aria-hidden="true" class="e-icon-wrapper"><div class="e-icon">&#xF175;</div></div></e-icon>';
+        footer.insertBefore(btn, footer.firstElementChild || null);
+      } else {
+        pinImagePropertiesFooterFavoriteButtonFirst(footer, btn);
+      }
+
+      if (!footer._gemFooterFavPinObserver) {
+        footer._gemFooterFavPinObserver = new MutationObserver(() => {
+          const liveBtn = footer.querySelector('.gem-image-properties-fav-btn');
+          if (liveBtn) pinImagePropertiesFooterFavoriteButtonFirst(footer, liveBtn);
+        });
+        footer._gemFooterFavPinObserver.observe(footer, { childList: true });
+      }
+
+      if (!container._gemFooterFavBtnBound) {
+        container._gemFooterFavBtnBound = true;
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const url = getActiveImageUrlCodeMirror(modal).value;
+          if (!url) return;
+          getFavoriteImages((favList) => {
+            const favSet = new Set((Array.isArray(favList) ? favList : []).map((x) => x && x.url).filter(Boolean));
+            if (favSet.has(url)) {
+              openFavoriteImageMetaModal(modal, url, { mode: 'edit' });
+            } else {
+              openFavoriteImageMetaModal(modal, url, { mode: 'create', prefilledUrl: url });
+            }
+          });
+        });
+      }
+
+      updateImagePropertiesFooterFavoriteButton(modal, container);
+    }
+
     function setActiveImageUrlCodeMirror(modal, url) {
       const u = (url || '').trim();
       if (!u) return false;
@@ -7724,9 +7847,87 @@ function initializeOverlayPanelControls() {
       });
     }
 
+    function collectFavoriteImageMetaFieldNames(metaMap, fieldKey) {
+      const seen = new Set();
+      const out = [];
+      if (metaMap && typeof metaMap === 'object') {
+        Object.keys(metaMap).forEach((key) => {
+          const meta = metaMap[key];
+          const value = String(meta && meta[fieldKey] != null ? meta[fieldKey] : '').trim();
+          if (!value) return;
+          const norm = value.toLowerCase();
+          if (seen.has(norm)) return;
+          seen.add(norm);
+          out.push(value);
+        });
+      }
+      out.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      return out;
+    }
+
+    function readFavoriteImageMetaComboboxValue(overlay, kind) {
+      const wrap =
+        kind === 'language'
+          ? overlay && overlay._gemFavMetaLanguageCombobox
+          : overlay && overlay._gemFavMetaCategoryCombobox;
+      if (wrap && typeof window.gemExistingNameComboboxGetValue === 'function') {
+        return window.gemExistingNameComboboxGetValue(wrap);
+      }
+      const legacy = overlay && overlay.querySelector(
+        kind === 'language' ? '.gem-favorite-image-meta-language' : '.gem-favorite-image-meta-category'
+      );
+      return legacy ? String(legacy.value || '').trim() : '';
+    }
+
+    function wireFavoriteImageMetaComboboxes(overlay, metaMap, values) {
+      if (!overlay || typeof window.gemMountExistingNameCombobox !== 'function') return;
+
+      const vals = values && typeof values === 'object' ? values : {};
+      const categoryNames = collectFavoriteImageMetaFieldNames(metaMap, 'category');
+      const languageNames = collectFavoriteImageMetaFieldNames(metaMap, 'language');
+
+      const catMount = overlay.querySelector('.gem-favorite-image-meta-category-mount');
+      if (catMount) {
+        if (!overlay._gemFavMetaCategoryCombobox) {
+          overlay._gemFavMetaCategoryCombobox = window.gemMountExistingNameCombobox({
+            mount: catMount,
+            names: categoryNames,
+            value: vals.category || '',
+            inputId: 'gem-favorite-image-meta-category-input',
+            extraInputClass: 'gem-favorite-image-meta-category',
+            ariaLabel: 'Favorite image category',
+          });
+        } else {
+          window.gemExistingNameComboboxUpdateNames(overlay._gemFavMetaCategoryCombobox, categoryNames);
+          window.gemExistingNameComboboxSetValue(overlay._gemFavMetaCategoryCombobox, vals.category || '');
+        }
+      }
+
+      const langMount = overlay.querySelector('.gem-favorite-image-meta-language-mount');
+      if (langMount) {
+        if (!overlay._gemFavMetaLanguageCombobox) {
+          overlay._gemFavMetaLanguageCombobox = window.gemMountExistingNameCombobox({
+            mount: langMount,
+            names: languageNames,
+            value: vals.language || '',
+            inputId: 'gem-favorite-image-meta-language-input',
+            extraInputClass: 'gem-favorite-image-meta-language',
+            ariaLabel: 'Favorite image language',
+          });
+        } else {
+          window.gemExistingNameComboboxUpdateNames(overlay._gemFavMetaLanguageCombobox, languageNames);
+          window.gemExistingNameComboboxSetValue(overlay._gemFavMetaLanguageCombobox, vals.language || '');
+        }
+      }
+    }
+
     function openFavoriteImageMetaModal(modal, url, opts = {}) {
       const mode = (opts && opts.mode === 'create') ? 'create' : 'edit';
-      const u = normalizeRecentImageUrlCandidate(url);
+      const prefilledCreateUrl =
+        mode === 'create' && opts && opts.prefilledUrl
+          ? (normalizeRecentImageUrlCandidate(opts.prefilledUrl) || '')
+          : '';
+      const u = mode === 'create' ? prefilledCreateUrl : normalizeRecentImageUrlCandidate(url);
       if (mode !== 'create' && !u) return;
 
       // Remove any existing modal
@@ -7735,7 +7936,7 @@ function initializeOverlayPanelControls() {
 
       getFavoriteImages((favList) => {
         const favSet = new Set((Array.isArray(favList) ? favList : []).map((x) => x && x.url).filter(Boolean));
-        const isFav = mode === 'create' ? false : favSet.has(u);
+        const isFav = u ? favSet.has(u) : false;
 
         getFavoriteImageMetaMap((map) => {
           const metaKey = mode === 'create' ? '' : u;
@@ -7770,12 +7971,12 @@ function initializeOverlayPanelControls() {
             <div class="gem-image-modal__url gem-favorite-image-meta-filename">${String(friendlyFilename).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
           </div>
           <div class="e-field">
-            <label class="e-field__label">Category</label>
-            <input class="e-input gem-favorite-image-meta-category" type="text" value="${String(category).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" />
+            <label class="e-field__label" for="gem-favorite-image-meta-category-input">Category</label>
+            <div class="gem-favorite-image-meta-category-mount"></div>
           </div>
           <div class="e-field">
-            <label class="e-field__label">Language</label>
-            <input class="e-input gem-favorite-image-meta-language" type="text" value="${String(language).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" />
+            <label class="e-field__label" for="gem-favorite-image-meta-language-input">Language</label>
+            <div class="gem-favorite-image-meta-language-mount"></div>
           </div>
           <div class="e-field">
             <label class="e-field__label">Image alternative text</label>
@@ -7803,7 +8004,7 @@ function initializeOverlayPanelControls() {
             <div class="gem-modal-content gem-modal-content--manual gem-modal-content--active">
               <div class="e-field">
                 <label class="e-field__label">Image URL</label>
-                <input class="e-input gem-favorite-image-meta-url" type="text" value="" placeholder="https://example.com/image.png" />
+                <input class="e-input gem-favorite-image-meta-url" type="text" value="${String(prefilledCreateUrl).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="https://example.com/image.png" />
               </div>
               ${metaFieldsHtml}
             </div>
@@ -7847,6 +8048,7 @@ function initializeOverlayPanelControls() {
 
         const host = modal || document.body;
         host.appendChild(overlay);
+        wireFavoriteImageMetaComboboxes(overlay, map, { category, language });
 
         const onWindowKeydown = (e) => {
           if (!overlay.isConnected) return;
@@ -7916,15 +8118,15 @@ function initializeOverlayPanelControls() {
           }
           getFavoriteImageMetaMap((liveMap) => {
             const liveMeta = (liveMap && typeof liveMap === 'object' && liveMap[targetUrl]) ? liveMap[targetUrl] : {};
-            const catInput = overlay.querySelector('.gem-favorite-image-meta-category');
-            const langInput = overlay.querySelector('.gem-favorite-image-meta-language');
             const altInput = overlay.querySelector('.gem-favorite-image-meta-alttext');
             const trnInput = overlay.querySelector('.gem-favorite-image-meta-translation');
             const widthInput = overlay.querySelector('.gem-favorite-image-meta-width');
             const filenameRow = overlay.querySelector('.gem-favorite-image-meta-filename-row');
             const filenameEl = overlay.querySelector('.gem-favorite-image-meta-filename');
-            if (catInput) catInput.value = liveMeta.category || '';
-            if (langInput) langInput.value = liveMeta.language || '';
+            wireFavoriteImageMetaComboboxes(overlay, liveMap, {
+              category: liveMeta.category || '',
+              language: liveMeta.language || '',
+            });
             if (altInput) altInput.value = liveMeta.altText || '';
             if (trnInput) trnInput.value = liveMeta.translation || '';
             if (widthInput) widthInput.value = liveMeta.width || '';
@@ -8100,8 +8302,8 @@ function initializeOverlayPanelControls() {
               }
               return;
             }
-            const cat = overlay.querySelector('.gem-favorite-image-meta-category')?.value || '';
-            const lang = overlay.querySelector('.gem-favorite-image-meta-language')?.value || '';
+            const cat = readFavoriteImageMetaComboboxValue(overlay, 'category');
+            const lang = readFavoriteImageMetaComboboxValue(overlay, 'language');
             const alt = overlay.querySelector('.gem-favorite-image-meta-alttext')?.value || '';
             const trn = overlay.querySelector('.gem-favorite-image-meta-translation')?.value || '';
             const widthRaw = overlay.querySelector('.gem-favorite-image-meta-width')?.value || '';
@@ -8862,6 +9064,15 @@ function initializeOverlayPanelControls() {
               }
             }
 
+            if (
+              changes &&
+              (changes.gemFavoriteImagesConsolidated || changes.gemFavoriteImages || changes.gemFavoriteImageMeta)
+            ) {
+              if (!container._gemIsClosing && container.isConnected && modal.isConnected) {
+                updateImagePropertiesFooterFavoriteButton(modal, container);
+              }
+            }
+
             if (!changes || !changes.gemRecentlySeenImages) return;
             if (container._gemIsClosing || !container.isConnected || !modal.isConnected) return;
             const picker = modal.querySelector('#gem-recent-images-picker');
@@ -8971,18 +9182,21 @@ function initializeOverlayPanelControls() {
                   // Desktop disabled means hide desktop preview.
                   updateImageInPreviewCanvas(null, tabContext);
                 }
+                updateImagePropertiesFooterFavoriteButton(modal, container);
               } else if (newImageUrl) {
                 // If not disabled and has URL, update image
                 updateImageInPreviewCanvas(newImageUrl, tabContext);
                 // Track values for commit-time "Last Used" updates.
                 storeTrackedImageUrlForTab(tabContext, newImageUrl);
                 refreshSelectedImageMatchesInPicker(modal);
+                updateImagePropertiesFooterFavoriteButton(modal, container);
               } else if (tabContext === 'mobile') {
                 // Keep mobile preview aligned with radio state even when no direct URL is present.
                 syncMobilePreviewSourceFromControls();
                 ensurePreviewCanvasPlacement();
                 syncPreviewVisibilityToTab();
                 refreshSelectedImageMatchesInPicker(modal);
+                updateImagePropertiesFooterFavoriteButton(modal, container);
               }
             }
           });
@@ -9134,6 +9348,8 @@ function initializeOverlayPanelControls() {
         subtree: true
       });
       container._gemAccordionObserver = accordionObserver;
+
+      ensureImagePropertiesFooterFavoriteButton(modal, container);
 
       // Mark as modified
       container._gemModified = true;

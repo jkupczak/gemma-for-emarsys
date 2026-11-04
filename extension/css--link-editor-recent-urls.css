@@ -126,3 +126,39 @@ cb-personalizable-input-with-context.link-editor-url .gem-link-editor-recent-url
   opacity: 1 !important;
   visibility: visible !important;
 }
+
+/* Multiline CodeMirror in link editor URL field (lineWrapping set in link-editor-codemirror-wrap.js). */
+cb-personalizable-input-with-context.link-editor-url vce-html-editor.e-input,
+cb-personalizable-input-with-context.link-editor-url vce-codemirror,
+cb-personalizable-input-with-context.link-editor-url vce-codemirror .CodeMirror {
+  height: auto !important;
+  min-height: var(--token-input-default-height, 34px);
+}
+
+cb-personalizable-input-with-context.link-editor-url .CodeMirror-scroll {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  max-height: min(40vh, 280px);
+}
+
+cb-personalizable-input-with-context.link-editor-url .CodeMirror-lines {
+  word-break: break-word;
+}
+
+/* ESL snippet dialog (e-float-container) — same multiline behavior. */
+e-float-container .e-field:has(#cbp-esl-token-dialog-input-code) vce-html-editor,
+e-float-container .e-field:has(#cbp-esl-token-dialog-input-code) vce-codemirror,
+e-float-container .e-field:has(#cbp-esl-token-dialog-input-code) .CodeMirror {
+  height: auto !important;
+  min-height: 120px;
+}
+
+e-float-container .e-field:has(#cbp-esl-token-dialog-input-code) .CodeMirror-scroll {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  max-height: min(50vh, 360px);
+}
+
+e-float-container .e-field:has(#cbp-esl-token-dialog-input-code) .CodeMirror-lines {
+  word-break: break-word;
+}

@@ -4,6 +4,8 @@ console.log("[Gem] content-block-toolbar.js loaded");
 function initializeContentBlockToolbar() {
   console.log("[Gem] Initializing content block toolbar management");
 
+  refreshGemSwapKeywordsCache();
+
   // Apply initial settings as CSS classes on body
   applyToolbarSettingsAsClasses();
 
@@ -15,6 +17,11 @@ function initializeContentBlockToolbar() {
     if (!chrome || !chrome.storage || !chrome.storage.sync) {
       console.warn("[Gem] Chrome storage API not available - extension context may be invalidated");
       return;
+    }
+
+    if (gemStorageChangeTouchesSnippets(changes)) {
+      invalidateGemSwapKeywordsCache();
+      refreshGemSwapKeywordsCache(() => gemInjectToolbarButtonsIfPresent());
     }
 
     // Check if any toolbar settings changed
@@ -165,7 +172,81 @@ const GEM_ESL_RDS_NAME_REGEX = /\]\.[^\s\|]+/;
 const GEM_ESL_CONTACT_NAME_REGEX = /contact\.\d+/;
 // Note: GEM_SNIPPETS_STORAGE_KEY is shared between features
 
-let gemToolbarUnsub = null;
+let gemToolbarTeardown = null;
+
+/** @type {{ ready: boolean, hasAny: boolean, refreshPromise: Promise<boolean> | null }} */
+const gemSwapKeywordsCache = {
+  ready: false,
+  hasAny: false,
+  refreshPromise: null,
+};
+
+function gemComputeHasAnySwapKeyword(snippets) {
+  const list = Array.isArray(snippets) ? snippets : [];
+  return list.some((s) => gemNormalizeSwapKeywordsFromSnippet(s).length > 0);
+}
+
+function gemStorageChangeTouchesSnippets(changes) {
+  if (!changes || typeof changes !== 'object') return false;
+  return Object.keys(changes).some(
+    (k) => k === GEM_SNIPPETS_STORAGE_KEY || k === 'sm' || k === 's_meta' || /^s\d+$/.test(k)
+  );
+}
+
+function refreshGemSwapKeywordsCache(done) {
+  const finish = (hasAny) => {
+    gemSwapKeywordsCache.ready = true;
+    gemSwapKeywordsCache.hasAny = !!hasAny;
+    gemSwapKeywordsCache.refreshPromise = null;
+    if (typeof done === 'function') done(gemSwapKeywordsCache.hasAny);
+    return gemSwapKeywordsCache.hasAny;
+  };
+
+  if (typeof done === 'function') {
+    getSavedSnippets((snippets) => finish(gemComputeHasAnySwapKeyword(snippets)));
+    return;
+  }
+
+  if (gemSwapKeywordsCache.refreshPromise) return gemSwapKeywordsCache.refreshPromise;
+
+  gemSwapKeywordsCache.refreshPromise = new Promise((resolve) => {
+    getSavedSnippets((snippets) => resolve(finish(gemComputeHasAnySwapKeyword(snippets))));
+  });
+  return gemSwapKeywordsCache.refreshPromise;
+}
+
+function invalidateGemSwapKeywordsCache() {
+  gemSwapKeywordsCache.ready = false;
+  gemSwapKeywordsCache.refreshPromise = null;
+}
+
+function gemInjectToolbarButtonsIfPresent() {
+  const toolbar = document.querySelector(GEM_TOOLBAR_SELECTOR);
+  if (!toolbar) return;
+  const convertResult = injectConvertButtonIntoToolbar(toolbar);
+  const swapResult = injectTextSwapButtonIntoToolbar(toolbar);
+  gemLogToolbarInjection(toolbar, 'convert', convertResult);
+  gemLogToolbarInjection(toolbar, 'swap', swapResult);
+}
+
+function gemMutationsMayAffectBlockToolbar(mutations) {
+  if (!Array.isArray(mutations) || !mutations.length) return false;
+  for (const m of mutations) {
+    const target = m.target;
+    if (target && target.nodeType === 1 && target.closest && target.closest(GEM_TOOLBAR_SELECTOR)) {
+      return true;
+    }
+    if (m.type !== 'childList') continue;
+    for (const n of m.addedNodes) {
+      if (!n || n.nodeType !== 1) continue;
+      if (n.matches && (n.matches(GEM_TOOLBAR_SELECTOR) || n.matches('.e-contentblocks-toolbar__actions'))) {
+        return true;
+      }
+      if (n.querySelector && n.querySelector(GEM_TOOLBAR_SELECTOR)) return true;
+    }
+  }
+  return false;
+}
 
 // ------------------------------------------------------------
 // Debug logging for toolbar icon injection
@@ -209,23 +290,37 @@ function gemLogToolbarInjection(toolbarEl, which, result) {
 }
 
 function setupToolbarInjectionObserver() {
-  if (gemToolbarUnsub) return;
+  if (gemToolbarTeardown) return;
 
-  const injectIfPresent = () => {
-    const toolbar = document.querySelector(GEM_TOOLBAR_SELECTOR);
-    if (!toolbar) return;
-    const convertResult = injectConvertButtonIntoToolbar(toolbar);
-    const swapResult = injectTextSwapButtonIntoToolbar(toolbar);
-    gemLogToolbarInjection(toolbar, 'convert', convertResult);
-    gemLogToolbarInjection(toolbar, 'swap', swapResult);
+  let syncObserver = null;
+
+  const onMutations = (mutations) => {
+    if (!gemMutationsMayAffectBlockToolbar(mutations)) return;
+    gemInjectToolbarButtonsIfPresent();
   };
 
-  gemToolbarUnsub = window.gemDomWatchSubscribe(function () {
-    injectIfPresent();
-  });
+  const root = document.documentElement || document.body;
+  if (root && typeof MutationObserver !== 'undefined') {
+    syncObserver = new MutationObserver(onMutations);
+    syncObserver.observe(root, { childList: true, subtree: true });
+  }
 
-  // Also try once immediately
-  injectIfPresent();
+  // Fallback: batched updates (e.g. attribute-only block id changes) without delaying first insert.
+  const domWatchUnsub =
+    typeof window.gemDomWatchSubscribe === 'function'
+      ? window.gemDomWatchSubscribe(function () {
+          if (document.querySelector(GEM_TOOLBAR_SELECTOR)) gemInjectToolbarButtonsIfPresent();
+        })
+      : null;
+
+  gemToolbarTeardown = function gemToolbarTeardown() {
+    if (syncObserver) syncObserver.disconnect();
+    syncObserver = null;
+    if (typeof domWatchUnsub === 'function') domWatchUnsub();
+    gemToolbarTeardown = null;
+  };
+
+  gemInjectToolbarButtonsIfPresent();
 }
 
 function injectConvertButtonIntoToolbar(toolbarEl) {
@@ -341,7 +436,9 @@ function injectTextSwapButtonIntoToolbar(toolbarEl) {
   const blockTemplateName = reorderBtn.getAttribute('blocktemplatename') || '';
   const blockPosition = reorderBtn.getAttribute('blockposition') || '';
 
-  console.debug(`[Gem][SwapDebug] toolbar#${tid}: inject called — blockId="${eBlockId}", inDoc=${toolbarEl.isConnected}, checked=${!!actions._gemSwapKeywordChecked}, hasAny=${actions._gemSwapKeywordHasAny}`);
+  console.debug(
+    `[Gem][SwapDebug] toolbar#${tid}: inject called — blockId="${eBlockId}", inDoc=${toolbarEl.isConnected}, swapCacheReady=${gemSwapKeywordsCache.ready}, swapCacheHasAny=${gemSwapKeywordsCache.hasAny}`
+  );
 
   // Respect settings: allow user to always hide this icon
   if (document.body.classList.contains('gem-toolbar-swapKeywords-always-hide')) {
@@ -380,51 +477,20 @@ function injectTextSwapButtonIntoToolbar(toolbarEl) {
     };
   }
 
-  // Only show this action if the user has at least one snippet with a swap keyword configured.
-  // This requires an async storage read; gate injection with a one-time async check per toolbar instance.
-  if (!actions._gemSwapKeywordChecked) {
-    actions._gemSwapKeywordChecked = true;
-    console.debug(`[Gem][SwapDebug] toolbar#${tid}: starting async hasAnySwapKeywordConfigured (blockId="${eBlockId}")`);
-    hasAnySwapKeywordConfigured((hasAny) => {
-      actions._gemSwapKeywordHasAny = !!hasAny;
-      const stillInDoc = toolbarEl.isConnected;
-      console.debug(`[Gem][SwapDebug] toolbar#${tid}: async resolved → hasAny=${hasAny}, stillInDoc=${stillInDoc} (blockId="${eBlockId}")`);
-      if (!hasAny) {
-        console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✗ no swap keywords configured — button will not be shown`);
-        gemLogToolbarInjection(toolbarEl, 'swap', {
-          status: 'skipped',
-          reason: 'no-swap-keywords-configured',
-          blockId: eBlockId,
-          blockTemplateName,
-          blockPosition
-        });
-        return;
-      }
-      // Toolbar might already be gone by the time storage returns.
-      if (!stillInDoc) {
-        console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✗ toolbar detached before async completed — skipping inject`);
-        gemLogToolbarInjection(toolbarEl, 'swap', {
-          status: 'skipped',
-          reason: 'toolbar-detached-before-async',
-          blockId: eBlockId,
-          blockTemplateName,
-          blockPosition
-        });
-        return;
-      }
-      console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✓ async passed — calling inject again to place button`);
-      injectTextSwapButtonIntoToolbar(toolbarEl);
+  if (!gemSwapKeywordsCache.ready) {
+    refreshGemSwapKeywordsCache(() => {
+      if (toolbarEl.isConnected) gemInjectToolbarButtonsIfPresent();
     });
     return {
       status: 'skipped',
-      reason: 'async-check-started',
+      reason: 'swap-cache-loading',
       blockId: eBlockId,
       blockTemplateName,
       blockPosition
     };
   }
-  if (actions._gemSwapKeywordHasAny === false) {
-    console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✗ skipped — no-swap-keywords-configured (cached)`);
+  if (!gemSwapKeywordsCache.hasAny) {
+    console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✗ skipped — no-swap-keywords-configured (global cache)`);
     return {
       status: 'skipped',
       reason: 'no-swap-keywords-configured',
@@ -573,14 +639,6 @@ function getEditableElementsForBlockEl(blockEl) {
     Array.from(blockEl.querySelectorAll('[e-editable]')).forEach(add);
   }
   return out;
-}
-
-function hasAnySwapKeywordConfigured(callback) {
-  getSavedSnippets((snippets) => {
-    const list = Array.isArray(snippets) ? snippets : [];
-    const hasAny = list.some((s) => gemNormalizeSwapKeywordsFromSnippet(s).length > 0);
-    callback(hasAny);
-  });
 }
 
 function applyTextSwapForBlock(eBlockId) {

@@ -107,7 +107,7 @@
 
         ${section('Panels &amp; Navigation', [
           [`${mod}+G`, 'Open or close Gemma Settings'],
-          [`${mod}+/`, 'Open or close Gemma Campaigns'],
+          [`${mod}+/ or ${mod}+O`, 'Open or close Gemma Campaigns'],
           [`${mod}+;`, 'Open or close Gemma Notes'],
           [`${mod}+'`, 'Open or close Gemma Bookmarks'],
           [`${mod}+P`, 'Open or close Gemma Command Palette'],
@@ -122,7 +122,8 @@
         ${section('Email Editor', [
           [`${mod}+S`, 'Save the current email'],
           [`${mod}+Shift+V`, 'Paste plain text (bypass Rich Paste formatting)'],
-          [`Hold ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Temporarily hide preview overlays (links, ALT text, visibility, editables, preflight text alerts, ESL/personalization token chrome)'],
+          [`Hold ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Temporarily hide preview overlays (links, Text Hints, ALT text, visibility, editables, preflight text alerts, ESL/personalization token chrome)'],
+          [`Hold ${window.GEM_IS_MAC ? 'Option+Shift' : 'Alt+Shift'}`, 'Same as Option/Alt peek, and hide blocks set to “Hide this block” in block targeting'],
           [`Hold ${window.GEM_IS_MAC ? 'Control+Option' : 'Ctrl+Alt'}`, 'Show campaign details overlay'],
           ['Esc', 'Close the campaign details overlay'],
           ...getSnippetContextMenuShortcutRows(mod, requireMod)

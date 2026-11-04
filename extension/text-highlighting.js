@@ -38,8 +38,6 @@ function compileRegex(pattern) {
 
 // ---------------- CONFIG ---------------------
 
-const TARGET_IFRAME_SELECTOR =
-  ".e-contentblocks-preview__iframe.e-contentblocks-preview__iframe-desktop";
 const PREHEADER_TEXTAREA_SELECTOR = "cb-preheader textarea";
 const PREHEADER_WRAP_CLASS = "gem-preheader-highlight-wrap";
 const PREHEADER_SHELL_CLASS = "gem-text-highlight-preheader-shell";
@@ -175,8 +173,6 @@ let overlayContainer = null;
 let preheaderOverlayShell = null;
 let preheaderOverlayWrap = null;
 let textareaMirror = null;
-let iframeMutationObserver = null;
-let lifecycleUnsub = null;
 let preheaderLifecycleUnsub = null;
 let lastPreheaderValue = null;
 let currentPreheaderHost = null;
@@ -192,11 +188,9 @@ let preheaderLanguageClickHandler = null;
 let preheaderHostObserver = null;
 let preheaderValueHookTarget = null;
 let lastPreheaderLanguageValue = null;
-let currentIframe = null;
 let currentPreheaderTextarea = null;
 let textHighlightsPaused = false;
-let scrollHandler = null;
-let resizeHandler = null;
+let iframeHighlightsActive = false;
 let pageViewportHandler = null;
 let preheaderScrollRaf = null;
 let preheaderEditWatchInstalled = false;
@@ -214,10 +208,16 @@ const debounceTimers = {};
 window.gemPauseTextHighlights = function () {
   textHighlightsPaused = true;
   clearOverlays();
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+  }
 };
 
 window.gemResumeTextHighlights = function () {
   textHighlightsPaused = false;
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+  }
   debounceNamed("all", refreshAllHighlights);
 };
 
@@ -228,8 +228,11 @@ function debounceNamed(key, fn, delay = 150) {
 
 function refreshAllHighlights() {
   if (textHighlightsPaused) return;
-  if (currentIframe && currentIframe.isConnected) {
-    highlightMatchesInIframe(currentIframe);
+  const iframe =
+    window.gemPreviewOverlayScheduler &&
+    window.gemPreviewOverlayScheduler.getCurrentIframe();
+  if (iframe && iframe.isConnected) {
+    highlightMatchesInIframe(iframe);
   }
   highlightMatchesInPreheader();
 }
@@ -1215,37 +1218,6 @@ function highlightMatchesInIframe(iframe) {
   notifyHighlightsRendered(container.childElementCount || 0);
 }
 
-function removeViewportListeners() {
-  if (scrollHandler && currentIframe) {
-    try {
-      const win = currentIframe.contentWindow;
-      if (win) {
-        win.removeEventListener('scroll', scrollHandler);
-        win.removeEventListener('resize', resizeHandler);
-      }
-    } catch (_) {}
-  }
-  scrollHandler = null;
-  resizeHandler = null;
-}
-
-function attachViewportListeners(iframe) {
-  removeViewportListeners();
-
-  const win = iframe.contentWindow;
-  if (!win) return;
-
-  const onViewportChange = () => {
-    if (iframe !== currentIframe || textHighlightsPaused) return;
-    debounceNamed("iframe", () => highlightMatchesInIframe(iframe));
-  };
-
-  scrollHandler = onViewportChange;
-  resizeHandler = onViewportChange;
-  win.addEventListener('scroll', scrollHandler, { passive: true });
-  win.addEventListener('resize', resizeHandler);
-}
-
 function removePageViewportListeners() {
   if (!pageViewportHandler) return;
   window.removeEventListener("resize", pageViewportHandler);
@@ -1352,26 +1324,6 @@ function watchPreheaderLifecycle() {
   preheaderLifecycleUnsub = window.gemDomWatchSubscribe(sync);
 }
 
-// Observe DOM until iframe appears with a ready document + body
-function waitForIframeReady(callback) {
-  function tryReady() {
-    const iframe = document.querySelector(TARGET_IFRAME_SELECTOR);
-    if (!iframe) return false;
-
-    const doc = iframe.contentDocument;
-    if (!doc || !doc.body) return false;
-
-    callback(iframe);
-    return true;
-  }
-
-  if (tryReady()) return;
-
-  window.gemDomWatchWaitFor(TARGET_IFRAME_SELECTOR, function () {
-    tryReady();
-  });
-}
-
 function isGemElement(el) {
   if (el.id && el.id.startsWith("gem-")) return true;
   if (el.classList) {
@@ -1382,104 +1334,12 @@ function isGemElement(el) {
   return false;
 }
 
-function isInsideGemOverlay(node) {
-  let el = node.nodeType === 1 ? node : node.parentElement;
-  while (el) {
-    if (isGemElement(el)) return true;
-    el = el.parentElement;
-  }
-  return false;
-}
-
-// Called when iframe is found or re-added
-function bindToIframe(iframe) {
-  currentIframe = iframe;
-
-  const doc = iframe.contentDocument;
-  if (!doc || !doc.body) return;
-
-  attachViewportListeners(iframe);
-
-  // Initial highlight
-  debounceNamed("iframe", () => highlightMatchesInIframe(iframe));
-
-  // Rehighlight on DOM changes inside iframe
-  if (iframeMutationObserver) {
-    iframeMutationObserver.disconnect();
-    iframeMutationObserver = null;
-  }
-
-  iframeMutationObserver = new MutationObserver((mutations) => {
-    // If iframe is no longer current, ignore
-    if (iframe !== currentIframe) return;
-
-    // Ignore mutations that are only about our overlay container / highlight boxes
-    let onlyOverlayChanges = true;
-
-    for (const m of mutations) {
-      if (isInsideGemOverlay(m.target)) continue;
-
-      const hasNonGemNode = (nodes) =>
-        Array.from(nodes).some((n) => n.nodeType === 1 && !isGemElement(n));
-
-      if (
-        hasNonGemNode(m.addedNodes) ||
-        hasNonGemNode(m.removedNodes) ||
-        m.type === "characterData" ||
-        m.type === "attributes"
-      ) {
-        onlyOverlayChanges = false;
-        break;
-      }
-    }
-
-    if (onlyOverlayChanges) {
-      // All mutations came from our own highlight overlays → ignore
-      return;
-    }
-
-    // Real change → rehighlight (debounced)
-    debounceNamed("iframe", () => highlightMatchesInIframe(iframe));
-  });
-
-  iframeMutationObserver.observe(doc.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true
-  });
-}
-
-// Watch the top-level DOM so we detect iframe removal + re-addition
-function watchIframeLifecycle() {
-  if (lifecycleUnsub) {
-    lifecycleUnsub();
-    lifecycleUnsub = null;
-  }
-
-  lifecycleUnsub = window.gemDomWatchSubscribe(function () {
-    const iframe = document.querySelector(TARGET_IFRAME_SELECTOR);
-
-    if (!iframe && currentIframe) {
-      currentIframe = null;
-      clearIframeOverlays();
-      if (iframeMutationObserver) {
-        iframeMutationObserver.disconnect();
-        iframeMutationObserver = null;
-      }
-      removeViewportListeners();
-    }
-
-    if (iframe && iframe !== currentIframe) {
-      waitForIframeReady(bindToIframe);
-    }
-  });
-}
-
 // Initialize highlighting functionality
 function initializeHighlighting() {
-  watchIframeLifecycle();
-  waitForIframeReady(bindToIframe);
+  iframeHighlightsActive = true;
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+  }
   attachPageViewportListeners();
   installPreheaderEditWatch();
   watchPreheaderLanguageChanges();
@@ -1488,9 +1348,9 @@ function initializeHighlighting() {
 
 // Disable highlighting functionality
 function disableHighlighting() {
-  if (lifecycleUnsub) {
-    lifecycleUnsub();
-    lifecycleUnsub = null;
+  iframeHighlightsActive = false;
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
   }
   if (preheaderLifecycleUnsub) {
     preheaderLifecycleUnsub();
@@ -1498,12 +1358,6 @@ function disableHighlighting() {
   }
   stopPreheaderLanguageWatch();
   removePreheaderEditWatch();
-  if (iframeMutationObserver) {
-    iframeMutationObserver.disconnect();
-    iframeMutationObserver = null;
-  }
-
-  removeViewportListeners();
   removePageViewportListeners();
   if (preheaderScrollRaf) {
     cancelAnimationFrame(preheaderScrollRaf);
@@ -1517,9 +1371,19 @@ function disableHighlighting() {
 
   clearOverlays();
 
-  currentIframe = null;
   Object.keys(debounceTimers).forEach((key) => {
     clearTimeout(debounceTimers[key]);
     delete debounceTimers[key];
+  });
+}
+
+if (window.gemPreviewOverlayScheduler) {
+  window.gemPreviewOverlayScheduler.register('text-highlighting', {
+    isEnabled() {
+      return iframeHighlightsActive && !textHighlightsPaused;
+    },
+    onRefresh(iframe) {
+      highlightMatchesInIframe(iframe);
+    },
   });
 }

@@ -680,9 +680,7 @@ html.gem-focus-layout .gem-iframe-wrapper {
 }
 html.gem-focus-layout\:full .gem-iframe-wrapper {
     border-radius: 4px !important;
-    border-top: none !important;
-    border-right: none !important;
-    border-bottom: none !important;
+    border: none !important;
     height: 100% !important;
 }
 

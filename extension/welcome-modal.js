@@ -1,207 +1,586 @@
 console.log("[Gem] welcome-modal.js loaded");
 
-// Helper function to create modal HTML
-function createWelcomeModalHTML() {
+const GEM_WELCOME_DISMISSED_VERSION_KEY = "welcomeModalDismissedVersion";
+
+/** @type {Record<string, string[]>} */
+const GEM_WELCOME_WHATS_NEW = {
+  "18.0.0": [
+    "Gemma Snippets can use personalization tokens or custom ESL, with location-specific variants for subject, preview text, body, conditions, and ALT text.",
+    "Keyword swap rules can be limited to specific locations; quick-insert respects variants for where you are editing.",
+    "Gemma Bookmarks save and reopen Emarsys pages from the side nav and Command Palette.",
+    "Quick-insert search shows 25 results at a time with Load more; personalization tokens show folder names in the menu.",
+    "Shared text-run matching improves highlighting, find-and-replace, and keyword swap across formatted HTML.",
+    "Email Basics campaign variables use auto-growing textareas; ESL validation covers the snippet modal.",
+  ],
+};
+
+const GEM_WELCOME_QUICK_SHORTCUTS = [
+  { combo: (mod) => `${mod}+P`, label: "Command Palette" },
+  { combo: (mod) => `${mod}+G`, label: "Gemma Settings" },
+  { combo: (mod) => `${mod}+S`, label: "Save email (campaign editor)" },
+  { combo: (mod) => `${mod}+Shift+F`, label: "Standard ↔ Focus Layout" },
+  { combo: (mod) => `${mod}+Shift+M`, label: "Mobile Sidepanel" },
+  { combo: (mod) => `${mod}+Shift+V`, label: "Paste plain text" },
+  { combo: () => "Double-click", label: "ESL token, personalization token, or editable image" },
+];
+
+/**
+ * @typedef {{ title: string, body: string, keywords?: string, bodyHtml?: string }} WelcomeFeatureItem
+ * @typedef {{ id: string, title: string, items: WelcomeFeatureItem[] }} WelcomeSection
+ */
+
+/** @type {WelcomeSection[]} */
+function buildWelcomeSections(mod, altPeek, detailsOverlayMod, panelShortcut) {
+  return [
+    {
+      id: "move-faster",
+      title: "Move faster",
+      items: [
+        {
+          title: "Command Palette",
+          keywords: "palette search pin command",
+          body: `Press ${mod}+P (or ${mod}+Shift+P) to search campaign panels, Gemma tools, navigation links, open campaigns, and bookmarks. Pin favorites so they stay at the top.`,
+        },
+        {
+          title: "Gemma panels",
+          keywords: "settings campaigns notes bookmarks navigation",
+          body: `Open Gemma Settings (${panelShortcut("G")}), Gemma Campaigns (${panelShortcut("/")}), Gemma Notes (${panelShortcut(";")}), and Gemma Bookmarks (${panelShortcut("'")}) from the left navigation or the palette. Panel shortcuts close the others when one opens.`,
+        },
+        {
+          title: "Gemma Bookmarks",
+          keywords: "bookmark save url link",
+          body: "Save Emarsys pages you visit often, reorder them, and jump back from the Bookmarks panel or the Command Palette.",
+        },
+        {
+          title: "Save menu extras",
+          keywords: "share duplicate finish link name",
+          body: "Use the save button’s overflow menu to copy a shareable link, copy the campaign name, duplicate the campaign, or finish editing (in Focus Layout).",
+        },
+      ],
+    },
+    {
+      id: "snippets",
+      title: "Gemma Snippets",
+      items: [
+        {
+          title: "Your snippet library",
+          keywords: "drag drop import export category favorite pin",
+          body: "Create ESL snippets in the Gemma Snippets panel—organize with categories, favorites, and pins. Drag snippets into the email, or import and export JSON to share with your team.",
+        },
+        {
+          title: "Code or personalization",
+          keywords: "token picker personalization",
+          body: "A snippet’s main content can be custom ESL or a linked Emarsys personalization token, with the same picker style Emarsys uses elsewhere.",
+        },
+        {
+          title: "Location variants",
+          keywords: "subject preheader body conditions alt variant",
+          body: "Add variants when subject line, preview text, body, conditional fields, or image ALT text need different content than the default. Inserts, keyword swap, and quick-insert use the right version for where you’re editing.",
+        },
+        {
+          title: "Keyword swap",
+          keywords: "keyword toolbar subject preheader",
+          body: "Define keywords on a snippet and swap them from the content block toolbar, subject line, preview text, or conditional inputs. Limit each rule to specific locations when you need tighter control.",
+        },
+        {
+          title: "Quick insert menu",
+          keywords: "right click context menu token shortcut",
+          body: `Right-click (or ${mod}+right-click, depending on your setting) in an editable field to open the token menu—search Gemma snippets and personalization tokens, assign number shortcuts, and insert at the caret.`,
+        },
+        {
+          title: "Convert ESL to tokens",
+          keywords: "convert esl token toolbar",
+          bodyHtml: `Turn plain ESL in the editor into a proper token with the convert icon <span class="gem-e-icon"></span> in the toolbar, Email Basics fields, or the Snippets panel.`,
+          body: "",
+        },
+      ],
+    },
+    {
+      id: "find-fill-edit",
+      title: "Find, fill, and edit text",
+      items: [
+        {
+          title: "Gemma Find and Replace",
+          keywords: "search replace subject body alt preset",
+          body: "Search and replace across the subject line, preview text, email body, and image ALT text—with saved presets and support for text split across bold, italic, and other inline formatting.",
+        },
+        {
+          title: "Gemma Magic Fill (beta)",
+          keywords: "json placeholder magic fill locale",
+          body: "Paste JSON whose keys match [[placeholders]] in your campaign, scan what will change, and apply values across languages when your JSON is structured by locale.",
+        },
+        {
+          title: "Rich Paste",
+          keywords: "paste bold italic underline link plain",
+          body: `Keep bold, italic, underline, links, and more when pasting from Word, Google Docs, or another content block. Use ${mod}+Shift+V when you want plain text instead.`,
+        },
+        {
+          title: "ESL validation",
+          keywords: "validate esl ok submit snippet",
+          body: "Gemma validates ESL as you edit—including in the snippet modal—and keeps OK disabled until validation finishes so invalid code is harder to save by mistake.",
+        },
+      ],
+    },
+    {
+      id: "see-more",
+      title: "See more while you edit",
+      items: [
+        {
+          title: "Focus Layout",
+          keywords: "focus layout expand preview",
+          body: `Expand the preview area (${mod}+Shift+F, the purple expand control, or the Command Palette). Focus Layout gives you a larger canvas without leaving Emarsys.`,
+        },
+        {
+          title: "Mobile Sidepanel",
+          keywords: "mobile preview sidepanel",
+          body: `Preview mobile layout beside desktop while you edit. Toggle it from settings or ${mod}+Shift+M and resize by dragging.`,
+        },
+        {
+          title: "Preview overlays",
+          keywords: "links alt visibility editables peek overlay",
+          body: `Highlight links, ALT text, block visibility, and editable regions from the preview toolbar or Command Palette. Hold ${altPeek} to peek at the email without overlays; hold ${altPeek}+Shift to also hide blocks set to “Hide this block” in targeting. Hold ${detailsOverlayMod} for a quick campaign details overlay.`,
+        },
+        {
+          title: "Gemma Block Visibility",
+          keywords: "targeting segment audience mobile hidden",
+          body: "See a list of blocks with audience or device rules, with on-preview overlays so targeting is obvious at a glance.",
+        },
+        {
+          title: "Blocks panel",
+          keywords: "pin hide columns blocks grid",
+          body: "Pin blocks to the top, hide blocks you are not using, switch between 1–3 columns, and keep section headers visible while you scroll.",
+        },
+      ],
+    },
+    {
+      id: "qa",
+      title: "QA before you send",
+      items: [
+        {
+          title: "Gemma Preflight",
+          keywords: "preflight accessibility links images languages",
+          body: "Track text highlights, accessibility, links, and images across language versions. Issue counts stay with each campaign and show on Gemma Campaigns rows.",
+        },
+        {
+          title: "Compare and review",
+          keywords: "compare languages versions esl review links",
+          body: "From the Command Palette, jump to Compare Previews, Compare Languages, Compare Versions, Compare ESL Usage, Review Links, and related campaign views.",
+        },
+        {
+          title: "Share screenshot",
+          keywords: "screenshot share capture",
+          body: "Capture and share a campaign screenshot for reviews without leaving the editor.",
+        },
+        {
+          title: "Text highlighting",
+          keywords: "highlight terms preflight text analysis",
+          body: "When you configure highlight terms in Settings, Gemma marks matches in the preview—even when formatting splits the phrase across tags.",
+        },
+      ],
+    },
+    {
+      id: "images-links",
+      title: "Images, links, and media",
+      items: [
+        {
+          title: "Image Picker",
+          keywords: "image recent favorite media database",
+          body: "The Image Properties dialog includes Recent Images, Favorite Images, and embedded Media Database browsing with search, grid/table views, and useful metadata.",
+        },
+        {
+          title: "Favorite Images",
+          keywords: "star favorite alt width metadata",
+          body: "Star assets you reuse, group them, and optionally store alt text and width so Gemma can pre-fill fields when you insert.",
+        },
+        {
+          title: "Link editor",
+          keywords: "url recent links",
+          body: "Focus lands in the URL field immediately; recent URLs can appear as you type (when enabled in Settings).",
+        },
+        {
+          title: "Media Database popup",
+          keywords: "mediadb zebra columns icons",
+          body: "Optional zebra rows, column toggles, and larger file icons—configured from Gemma Settings.",
+        },
+      ],
+    },
+    {
+      id: "campaign-list",
+      title: "Campaign list and workflow",
+      items: [
+        {
+          title: "Gemma Campaigns",
+          keywords: "recent campaigns pin duplicate preflight unsaved",
+          body: "Your recent emails in the left nav—pin rows, duplicate, copy share links, and see badges for unsaved changes or Preflight issues.",
+        },
+        {
+          title: "List preview",
+          keywords: "sidebar preview arrow keys",
+          body: "Preview campaigns in a side panel on the email list without opening each one. Use arrow keys to step through previews when the panel is open.",
+        },
+        {
+          title: "Row actions",
+          keywords: "overflow duplicate delete toast",
+          body: "Overflow menus on the list support duplicate, delete, and other actions you enable in Settings—with Gemma toasts instead of browser alerts.",
+        },
+        {
+          title: "Category filter",
+          keywords: "category filter campaign list",
+          body: "When your account exposes campaign categories, filter the list by category from the Gemma control above the grid.",
+        },
+      ],
+    },
+    {
+      id: "settings-polish",
+      title: "Settings, data, and polish",
+      items: [
+        {
+          title: "Gemma Settings",
+          keywords: "accent theme toolbar preflight paste",
+          body: "Accent color, toolbar buttons, Rich Paste rules, Preflight options, tab title patterns, snippet menu behavior, and more—tune Gemma to match how your team works.",
+        },
+        {
+          title: "Custom shortcuts",
+          keywords: "keyboard shortcut bind palette",
+          body: "Assign your own keys to Command Palette actions.",
+        },
+        {
+          title: "Color swatches",
+          keywords: "color picker preset remember",
+          body: "Gemma remembers colors you pick in the editor and can show preset swatches at the top of the color picker.",
+        },
+        {
+          title: "Backup and storage",
+          keywords: "export import backup sync storage",
+          body: "Export or import a full Gemma backup by category, and see how much Chrome storage your data uses.",
+        },
+        {
+          title: "Tab titles and draft alerts",
+          keywords: "tab title unsaved emoji browser",
+          body: "Browser tabs can show your campaign name (with optional patterns in Settings). Unsaved drafts can show a reminder in the tab until you save.",
+        },
+        {
+          title: "Save progress and growing fields",
+          keywords: "save header preheader textarea expand",
+          body: "A save progress indicator appears in the editor header when Emarsys is saving. Email Basics fields grow as you type for easier editing.",
+        },
+        {
+          title: "Double-click to edit",
+          keywords: "double click esl personalization image",
+          body: "Double-click ESL tokens, personalization tokens, or editable images in the preview to open their editors quickly.",
+        },
+        {
+          title: "Relogin helper",
+          keywords: "relogin login account select",
+          body: "When Emarsys shows the account re-login screen, Gemma can auto-select your account so you get back to work faster.",
+        },
+      ],
+    },
+  ];
+}
+
+function welcomeModKey() {
+  return typeof window.GEM_MOD_KEY !== "undefined" ? window.GEM_MOD_KEY : "CTRL";
+}
+
+function welcomePanelShortcut(key) {
+  return typeof window.gemPanelShortcutLabel === "function"
+    ? window.gemPanelShortcutLabel(key)
+    : `${welcomeModKey()}+${key}`;
+}
+
+function escapeWelcomeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function isCampaignEditorPage() {
+  try {
+    const url = new URL(window.location.href);
+    if (!(url.pathname || "").includes("bootstrap.php")) return false;
+    return (url.searchParams.get("r") || "").trim() === "contentBlocks/campaign";
+  } catch (_) {
+    return false;
+  }
+}
+
+function getManifestVersion() {
+  try {
+    return chrome.runtime.getManifest().version;
+  } catch (_) {
+    return "";
+  }
+}
+
+function persistWelcomeDismissed() {
+  const version = getManifestVersion();
+  if (!version || !chrome?.storage?.sync) return;
+  chrome.storage.sync.set({ [GEM_WELCOME_DISMISSED_VERSION_KEY]: version });
+}
+
+function normalizeSearchText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function itemSearchBlob(item) {
+  return normalizeSearchText(`${item.title} ${item.body} ${item.keywords || ""}`);
+}
+
+function renderWhatsNewBlock(version) {
+  const bullets = GEM_WELCOME_WHATS_NEW[version];
+  if (!bullets || !bullets.length) return "";
   return `
-    <div class="gem-welcome-modal" id="gem-welcome-modal">
-      <div class="gem-welcome-modal-content">
-        <div class="gem-welcome-modal-header">
+    <section id="gem-welcome-section-whats-new" class="gem-welcome-section gem-welcome-section--whats-new">
+      <h3 class="gem-welcome-section__title">What’s new in ${escapeWelcomeHtml(version)}</h3>
+      <ul class="gem-welcome-whats-new">
+        ${bullets.map((line) => `<li>${escapeWelcomeHtml(line)}</li>`).join("")}
+      </ul>
+    </section>
+  `;
+}
+
+function renderWelcomeGuideContent(options = {}) {
+  const mod = welcomeModKey();
+  const altPeek = window.GEM_IS_MAC ? "Option" : "Alt";
+  const detailsOverlayMod = window.GEM_IS_MAC ? "Control+Option" : "Ctrl+Alt";
+  const sections = buildWelcomeSections(mod, altPeek, detailsOverlayMod, welcomePanelShortcut);
+  const version = getManifestVersion();
+  const showWhatsNew = !!options.showWhatsNew && GEM_WELCOME_WHATS_NEW[version]?.length;
+
+  /** @type {string[]} */
+  const tocParts = [];
+  if (showWhatsNew) {
+    tocParts.push(
+      `<a class="gem-welcome-toc__link gem-welcome-toc__link--whats-new" href="#gem-welcome-section-whats-new" data-gem-welcome-toc="whats-new">What’s new</a>`
+    );
+  }
+  sections.forEach((sec) => {
+    tocParts.push(
+      `<a class="gem-welcome-toc__link" href="#gem-welcome-section-${sec.id}" data-gem-welcome-toc="${sec.id}">${escapeWelcomeHtml(sec.title)}</a>`
+    );
+  });
+  tocParts.push(
+    `<a class="gem-welcome-toc__link" href="#gem-welcome-section-shortcuts" data-gem-welcome-toc="shortcuts">Shortcuts</a>`
+  );
+  const tocLinks = tocParts.join("");
+
+  const sectionHtml = sections
+    .map((sec) => {
+      const cards = sec.items
+        .map((item) => {
+          const bodyInner = item.bodyHtml || escapeWelcomeHtml(item.body);
+          return `
+            <article class="gem-welcome-card" data-gem-welcome-search="${escapeWelcomeHtml(itemSearchBlob(item))}">
+              <h4 class="gem-welcome-card__title">${escapeWelcomeHtml(item.title)}</h4>
+              <p class="gem-welcome-card__body">${bodyInner}</p>
+            </article>
+          `;
+        })
+        .join("");
+      return `
+        <section id="gem-welcome-section-${sec.id}" class="gem-welcome-section" data-gem-welcome-section="${sec.id}">
+          <h3 class="gem-welcome-section__title">${escapeWelcomeHtml(sec.title)}</h3>
+          <div class="gem-welcome-cards">${cards}</div>
+        </section>
+      `;
+    })
+    .join("");
+
+  const shortcutsHtml = GEM_WELCOME_QUICK_SHORTCUTS.map(({ combo, label }) => {
+    const keys = typeof combo === "function" ? combo(mod) : combo;
+    return `<li><kbd class="gem-welcome-kbd">${escapeWelcomeHtml(keys)}</kbd><span>${escapeWelcomeHtml(label)}</span></li>`;
+  }).join("");
+
+  return `
+    <nav class="gem-welcome-toc" aria-label="Feature guide sections">
+      <div class="gem-welcome-toc__inner gem-scrollable">${tocLinks}</div>
+    </nav>
+    <div class="gem-welcome-guide-main gem-scrollable" id="gem-welcome-guide-scroll">
+      <p class="gem-welcome-intro" id="gem-welcome-intro">
+        Browse what Gemma can do below, or search by keyword. For every keyboard shortcut (including ones you create), open
+        <strong>Gemma Settings</strong> and choose <strong>Keyboard Shortcuts</strong>.
+      </p>
+      <label class="gem-welcome-search-wrap">
+        <span class="gem-welcome-search-label">Search features</span>
+        <input type="search" class="e-input gem-welcome-search" id="gem-welcome-search" placeholder="Preflight, snippets, paste…" autocomplete="off" />
+      </label>
+      ${showWhatsNew ? renderWhatsNewBlock(version) : ""}
+      ${sectionHtml}
+      <section id="gem-welcome-section-shortcuts" class="gem-welcome-section gem-welcome-section--shortcuts">
+        <h3 class="gem-welcome-section__title">Handy shortcuts to try first</h3>
+        <ul class="gem-welcome-shortcut-list">${shortcutsHtml}</ul>
+      </section>
+    </div>
+  `;
+}
+
+function createWelcomeModalHTML(options = {}) {
+  const version = getManifestVersion();
+  const subtitle = options.showWhatsNew
+    ? `Updated to version ${version}. Here’s what’s included.`
+    : "Tools, shortcuts, and quality checks on top of the Emarsys email editor.";
+
+  return `
+    <div class="gem-welcome-modal gem-layer-modal" id="gem-welcome-modal">
+      <div class="gem-welcome-modal__panel gem-welcome-guide-panel" role="dialog" aria-modal="true" aria-labelledby="gem-welcome-modal-title" aria-describedby="gem-welcome-intro">
+        <div class="gem-welcome-modal__header">
           <div>
-            <h2>Welcome to Gemma! 🎉</h2>
-            <p>Thanks for installing the ultimate Emarsys email editor enhancement</p>
+            <div id="gem-welcome-modal-title" class="gem-welcome-guide-panel__title">Welcome to Gemma</div>
+            <p class="gem-welcome-guide-panel__subtitle">${escapeWelcomeHtml(subtitle)}</p>
           </div>
-          <div class="gem-welcome-modal-footer">
-            <button class="gem-welcome-modal-button" id="gem-welcome-modal-close">
-              Let's go! 🚀
-            </button>
+          <button type="button" class="e-btn e-btn-borderless e-btn-onlyicon gem-welcome-modal__close" aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <div class="gem-welcome-guide-layout">
+          ${renderWelcomeGuideContent(options)}
+        </div>
+        <div class="gem-welcome-modal__footer gem-welcome-guide-footer">
+          <div class="gem-welcome-guide-actions" role="group" aria-label="Try Gemma">
+            <button type="button" class="e-btn gem-welcome-action" data-gem-welcome-action="palette">Try Command Palette</button>
+            <button type="button" class="e-btn gem-welcome-action" data-gem-welcome-action="snippets">Open Gemma Snippets</button>
+            <button type="button" class="e-btn gem-welcome-action" data-gem-welcome-action="shortcuts">Keyboard shortcuts</button>
+          </div>
+          <div class="gem-welcome-guide-footer__primary">
+            <button type="button" class="e-btn e-btn-primary" id="gem-welcome-modal-got-it">Got it</button>
+            <button type="button" class="e-btn" id="gem-welcome-modal-settings">Open Gemma Settings</button>
           </div>
         </div>
-        <div class="gem-welcome-modal-body gem-scrollable">
-          <h3>Feature List</h3>
-          <ul class="gem-welcome-modal-features">
-            <li><b>Drag-and-Drop Snippets</b> Drag and drop custom ESL snippets into your email editor. Create, edit, pin, categorize, and delete snippets from the Snippets tab in the vertical navigation. You can also import and export snippets as shareable JSON.</li>
-            <li><b>Focus Layout</b> Switch from Standard Layout to Focus Layout for a bigger view of your email. Use the purple expand icon in the bottom left of the email editor, choose it from the email tools menu, or press ${typeof window.GEM_MOD_KEY !== 'undefined' ? window.GEM_MOD_KEY : 'CTRL'}+Shift+F. This increases the total viewable area of your email by over 40%!</li>
-            <li>
-              <b>Convert ESL to Tokens</b> Instantly <b>convert plain text ESL into ESL tokens</b> by clicking the convert icon <span class="gem-e-icon"></span> wherever you see it.
-            </li>
-            <li>
-              <b>Keyword Swapping</b> You can now quickly swap keywords you define with your own custom snippets. Click the swap icon <span class="gem-e-icon">&#xF0DE;</span> in the content block toolbar, the preheader box, or the subject line to swap matching keywords with their corresponding snippets.
-            </li>
-            <li>
-              <b>Block Visibility Previews</b> Quickly see at a glance whether a block is targeting a specific audience or hidden on mobile with handy overlays that wrap around your blocks. You can also toggle this from the email preview toolbar.
-            </li>
-            <li><b>Rich Paste</b> Bold? Italics? You got it! Normally styled text that you copy and paste into your emails are reformatted to plain text. But not anymore! Gemma preserves bold, italics, underlines, links and more when copying and pasting from outside sources, or even from one content block to another. Press ${typeof window.GEM_MOD_KEY !== 'undefined' ? window.GEM_MOD_KEY : 'CTRL'}+Shift+V to paste plain text instead.</li>
-            <li><b>Image Picker</b> When adding an image to your email you'll now get a preview of it right next to the image editor. Browse Recent Images, Favorite Images, or the embedded Media Database without opening a separate popup. Image Details shows aspect ratio, suggested width, last seen, and last used times.</li>
-            <li>
-              <b>Preflight QA</b> Highlight important text, accessibility issues, image alt text, link problems, and more in the email editor preview. The Preflight panel includes a Languages overview (per-language issue counts), Text Analysis, Accessibility, Links, and Images sections. Issue counts persist per campaign and show up on Recent Campaign rows.
-            </li>
-            <li><b>Mobile Sidepanel</b> See a mobile preview of your email right next to your desktop view while you make edits. This is turned on by default and can be toggled from the settings menu or the <span class="gem-e-icon">&#xF133;</span> icon in the bottom left of the editor. You can also adjust width of it by dragging it or editing it in the settings panel.</li>
-            <li><b>Custom Color Swatches</b> Custom color swatches are now permanent! Emarsys doesn't remember what colors you used when editing an email. But Gemma does. You can also add default presets that will always display at the top of the color picker (up to 8) from the settings panel.</li>
-            <li><b>Gemma Notes</b> Keep notes right in Emarsys! Find the Gemma Notes nav item in the vertical navigation and start taking notes right from any page.</li>
-            <li><b>ALT Text Preview</b> Make it easier to QA ALT text by showing it when you hover over images in the email editor preview.</li>
-            <li><b>Gemma Recent Campaigns</b> See a list of your most recent campaigns in the left navigation. Click on a campaign to open it in a new tab. Pin campaigns, duplicate them, copy share links, and see unsaved-change and Preflight issue badges on each row.</li>
-            <li><b>Email Campaign List Tools</b> On the campaign list page, use row overflow menus for quick actions (duplicate, delete, and more). Preview campaigns in a side panel without leaving the list.</li>
-            <li><b>Custom Shortcuts</b> Assign your own keyboard shortcuts to Command Palette actions from Gemma Settings. Pick a command, modifier combination, and key — then use them anywhere in Emarsys. Open the Shortcuts reference from Settings to review everything you have configured.</li>
-            <li><b>Settings &amp; Backup</b> Monitor Chrome storage usage, export/import a full Gemma backup, and toggle debug logging from the Advanced section.</li>
-            <li><b>Relogin Helper</b> When Emarsys shows the account re-login screen, Gemma can auto-select your account so you get back to work faster.</li>
-          </ul>
-
-          <div style="margin-top: 40px;">
-          <hr style="margin-bottom: 40px;">
-            <h3>Full List of Changes</h3>
-            <h4>Email Editor (r=contentBlocks/campaign)</h4>
-
-            <h5>General Improvements</h5>
-            <ul>
-              <li>Instantly convert plain text ESL into ESL tokens by clicking on a convert icon <span class="gem-e-icon"></span> in the content block toolbar, the new Snippets panel, in the subject line, and in the preheader box. Tokens will be named after a matching snippet name if it exists. If no matching snippet name is found, Gemma will try to give it an appropriate name. If it can't, the token will be named "ESL snippet".</li>
-              <li>Hover over the campaign title in the header to see a copy icon. Click it to <b>copy the campaign name</b> to your clipboard!</li>
-              <li><b>Unsaved Draft Alerts</b> If your email has unsaved changes you'll now see an animated emoji in the Google Chrome tab until you save it.</li>
-              <li>Normally, Emarsys names each Google Chrome tab the same: "Email Campaigns | Channels | Emarsys Marketing Platform". Tabs are now named after your emails' title instead.</li>  
-              <li>A Save progress indicator has been added to the header of the email editor. This allows you to see the progress of your save operation in real time, even when you can't see the "Save" button.</li>  
-            </ul>
-
-            <h5>Email Basics Panel</h5>
-            <ul>
-              <li>Added "Keyword Swap" buttons to the subject line and preheader boxes to allow for quick swapping of keywords with snippets.</li>
-              <li>Preheader box now increases in height if it is very long. See the entire preheader at once for easier editing.</li>
-              <li>Hid the "AI" buttons that required an account upgrade from the subject line and preheader boxes if the user does not have access to them.</li>
-            </ul>
-            
-            <h5>Blocks Panel</h5>
-            <ul>
-              <li>Users can adjust the view to show 1, 2, or 3 blocks per row.</li>
-              <li>Click the pin icon (📌) on any block in the blocks panel to pin it to the top. Pinned blocks stay at the top of the grid.</li>
-              <li>Click the eye icon (👁️) on any block to hide it. Hidden blocks can be shown again using the toggle button in the blocks panel header.</li>
-              <li>The "Default Blocks" and "Saved Blocks" headers are now sticky and scroll with the panel.</li>
-            </ul>
-
-            <h5>Snippets Panel</h5>
-            <ul>
-              <li>A new snippets panel has been added to the vertical navigation.</li>
-              <li>Users can drag and drop custom ESL snippets into the email editor. Create, edit, favorite, categorize, and delete snippets from the Snippets tab in the vertical navigation. You can also import and export snippets as shareable JSON.</li>
-              <li>Snippets can be searched and filtered by category, favorite, and keyword swappable.</li>
-            </ul>
-
-            <h5>Style Settings Panel</h5>
-            <ul>
-              <li>Inputs and their labels are now condensed onto the same row so that more settings are visible at once.</li>
-            </ul>
-
-            <h5>Image Properties Dialog</h5>
-            <ul>
-              <li>Shortcut: Double-clicking an editable image in the email preview instantly opens the Image Properties dialog.</li>
-              <li>The selected image is now displayed at the top for both desktop and mobile views.</li>
-              <li>The Advanced settings panel is now automatically expanded for easier access to image dimensions.</li>
-              <li>The dialog has been expanded to fullscreen to allow for a new image selection panel.</li>
-              <ul>
-                <li>Images can now be quickly selected without opening the Media DB popup window.</li>
-                <li>Images are listed in two views: "Recent Images" or "Favorite Images".</li>
-                  <ul>
-                    <li>Images can be favorited to keep them in a separate list for quick access.</li>
-                    <li>Recent Images combines images you have seen in the Media DB with last-used timestamps when you insert an image in the editor.</li>
-                    <li>Image Details shows Last Seen and Last Used for each recent image.</li>
-                  </ul>
-                <li>Images are displayed in either a table or customizable grid view.</li>
-                <li>Recent Images and Favorite Images can be searched by name, url, path, and more.</li>
-                <li>Favorites are grouped by category, translation, or language.</li>
-                <li>Favorites can be enriched with metadata: search keyword, category, language, translation, alt text, and width. The latter two will be automatically inserted for you if you choose the image.</li>
-                <li>Shortcut: Pressing 'Enter' now initiates a click on the "OK" button to accept your changes and close the dialog.</li>
-                <li>Shortcut: Pressing 'CMD+D' or 'CTRL+D' toggles the desktop and mobile tabs.</li>
-              </ul>
-            </ul>
-
-            <h5>Content Block Editing</h5>
-            <ul>
-              <li>Pasting rich text (bold, italic, strikethrough, underline, superscript, links) is now supported. Settings can be tweaked int he Settings panel.</li>
-              <li>Content block toolbar now features a "Convert ESL to Tokens" button to convert plain text ESL into ESL tokens.</li>
-              <li>Content block toolbar now features a "Keyword Swap" button to quickly swap keywords with snippets.</li>
-              <li>Content block toolbar can be customized to show or hide most icons based on preferences you set in the settings panel.</li>
-            </ul>
-
-            <h5>Emarsys Scripting Language snippet Dialog</h5>
-            <ul>
-              <li>Shortcut: Double-clicking an ESL token in the email preview instantly opens the ESL snippet editor dialog.</li>
-              <li>"OK" button is disabled while ESL code is actively being validated to help prevent accidental submission of invalid code.</li>
-            </ul>
-
-            <h5>Personalization Token Dialog</h5>
-            <ul>
-              <li>Shortcut: Double-clicking a personalization token in the email preview instantly opens the Personalization editor dialog.</li>
-            </ul>
-
-            <h5>Link Editor Dialog</h5>
-            <ul>
-              <li>The users focus is immediately applied to the URL input so you can start typing your URL instantly.</li>
-            </ul>
-
-            <h4>Media DB Popup Window (r=MediaDB/popup)</h4>
-            <ul>
-              <li>File table is now zebra striped for easier readability.</li>
-              <li>Columns can be toggled on/off from the Gemma settings panel.</li>
-              <li>"Media Database" page headline is now hidden.</li>
-              <li>File icons now have larger clickable areas and are visually larger.</li>
-            </ul>
-
-            <h4>Email Campaign List (r=emailCampaignList/index)</h4>
-            <ul>
-              <li>Email table is now zebra striped for easier readability.</li>
-              <li>The "Created" filter can now be cleared on page load to load all emails by default. Must be turned on in the settings panel.</li>
-              <li>Row overflow menus provide quick actions such as duplicate and delete (configurable in Settings).</li>
-              <li>Inline campaign preview panel lets you preview an email in a sidebar without leaving the list.</li>
-              <li>Duplicate and other actions show toast notifications instead of browser alerts.</li>
-            </ul>
-
-            <h4>Preflight QA Panel</h4>
-            <ul>
-              <li>Languages overview table shows issue counts and last-updated times for every language version in the campaign.</li>
-              <li>Per-language Preflight badges persist across sessions and appear on Recent Campaign rows.</li>
-              <li>Sections (Languages, Text Analysis, Accessibility, Links, Images) can be collapsed; collapse state is remembered.</li>
-              <li>Live link verification, URL never-check lists, image weight thresholds, and icon badge toggles are configurable in Settings.</li>
-            </ul>
-
-            <h4>Gemma Recent Campaigns Panel</h4>
-            <ul>
-              <li>Keyboard shortcut: ${typeof window.GEM_MOD_KEY !== 'undefined' ? window.GEM_MOD_KEY : 'CTRL'}+/ opens or closes the panel.</li>
-              <li>Rows show unsaved-change and Preflight issue notices when applicable.</li>
-              <li>Overflow menu supports share link, duplicate, and other campaign actions.</li>
-            </ul>
-
-            <h4>Gemma Settings Panel</h4>
-            <ul>
-              <li>Keyboard shortcut: ${typeof window.GEM_MOD_KEY !== 'undefined' ? window.GEM_MOD_KEY : 'CTRL'}+G opens or closes the panel.</li>
-              <li>Custom Shortcuts let you bind Command Palette actions to your own modifier + key combinations.</li>
-              <li>Storage meter shows Chrome sync/local usage for Gemma data.</li>
-              <li>Full backup export/import covers settings, snippets, favorites, Preflight data, and more.</li>
-              <li>Advanced: enable debug logging for troubleshooting (requires page reload).</li>
-            </ul>
-
-            <h4>Gemma Notes Panel</h4>
-            <ul>
-              <li>Keyboard shortcut: ${typeof window.GEM_MOD_KEY !== 'undefined' ? window.GEM_MOD_KEY : 'CTRL'}+; opens or closes the panel.</li>
-            </ul>
-
-            <h4>Relogin Page (r=customer/Login/Relogin)</h4>
-            <ul>
-              <li>Gemma can auto-select your account on the Emarsys re-login screen so you return to your workflow faster.</li>
-            </ul>
-
-          </div>
-        </div>
-
       </div>
     </div>
   `;
 }
 
-// Helper function to set up modal event handlers
-function setupModalHandlers(modal) {
-  const closeButton = document.getElementById('gem-welcome-modal-close');
+function applyWelcomeSearch(modal, query) {
+  const q = normalizeSearchText(query);
+  const cards = modal.querySelectorAll(".gem-welcome-card");
+  const sections = modal.querySelectorAll(".gem-welcome-section[data-gem-welcome-section]");
+  let anyVisible = false;
+
+  cards.forEach((card) => {
+    const blob = card.getAttribute("data-gem-welcome-search") || "";
+    const match = !q || blob.includes(q);
+    card.hidden = !match;
+    if (match) anyVisible = true;
+  });
+
+  sections.forEach((section) => {
+    const visibleCards = section.querySelectorAll(".gem-welcome-card:not([hidden])");
+    const hideSection = q.length > 0 && visibleCards.length === 0;
+    section.hidden = hideSection;
+    section.classList.toggle("gem-welcome-section--filtered-empty", hideSection);
+  });
+
+  const whatsNew = modal.querySelector("#gem-welcome-section-whats-new");
+  if (whatsNew && q) {
+    const whatsNewText = normalizeSearchText(whatsNew.textContent);
+    whatsNew.hidden = !whatsNewText.includes(q);
+  }
+
+  const shortcutsSec = modal.querySelector("#gem-welcome-section-shortcuts");
+  if (shortcutsSec && q) {
+    shortcutsSec.hidden = !normalizeSearchText(shortcutsSec.textContent).includes(q);
+  }
+
+  modal.querySelectorAll(".gem-welcome-toc__link").forEach((link) => {
+    const id = link.getAttribute("data-gem-welcome-toc");
+    if (id === "whats-new") {
+      link.classList.toggle("gem-welcome-toc__link--disabled", !!(whatsNew && whatsNew.hidden));
+      return;
+    }
+    if (id === "shortcuts") {
+      link.classList.toggle("gem-welcome-toc__link--disabled", !!(shortcutsSec && shortcutsSec.hidden));
+      return;
+    }
+    const section = modal.querySelector(`#gem-welcome-section-${id}`);
+    link.classList.toggle("gem-welcome-toc__link--disabled", !!(section && section.hidden));
+  });
+
+  const empty = modal.querySelector(".gem-welcome-search-empty");
+  if (empty) empty.hidden = !q || anyVisible || (whatsNew && !whatsNew.hidden) || (shortcutsSec && !shortcutsSec.hidden);
+}
+
+function bindWelcomeGuideInteractions(modal, closeModal) {
+  const searchInput = modal.querySelector("#gem-welcome-search");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => applyWelcomeSearch(modal, searchInput.value));
+  }
+
+  modal.querySelectorAll(".gem-welcome-toc__link").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      if (link.classList.contains("gem-welcome-toc__link--disabled")) {
+        e.preventDefault();
+        return;
+      }
+      const href = link.getAttribute("href");
+      const target = href && modal.querySelector(href);
+      if (target) {
+        e.preventDefault();
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
+
+  modal.querySelectorAll("[data-gem-welcome-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const action = btn.getAttribute("data-gem-welcome-action");
+      closeModal({ persistDismiss: true });
+
+      if (action === "palette") {
+        if (typeof window.gemOpenCommandPalette === "function") window.gemOpenCommandPalette();
+        else if (typeof window.gemToggleCommandPalette === "function") window.gemToggleCommandPalette();
+        return;
+      }
+      if (action === "shortcuts") {
+        if (typeof window.showGemKeyboardShortcutsModal === "function") window.showGemKeyboardShortcutsModal();
+        return;
+      }
+      if (action === "snippets") {
+        if (typeof window.gemActivateVerticalNavTab === "function" && window.gemActivateVerticalNavTab("gem-snippets-tab")) {
+          return;
+        }
+        if (window.gemShowToast) {
+          window.gemShowToast("Open an email campaign to use Gemma Snippets.", { type: "info" });
+        }
+      }
+    });
+  });
+
+  const gotIt = modal.querySelector("#gem-welcome-modal-got-it");
+  if (gotIt) {
+    gotIt.addEventListener("click", () => closeModal({ persistDismiss: true }));
+  }
+
+  const settingsBtn = modal.querySelector("#gem-welcome-modal-settings");
+  if (settingsBtn) {
+    settingsBtn.addEventListener("click", () => {
+      closeModal({ persistDismiss: true });
+      if (typeof window.openGemmaSettings === "function") window.openGemmaSettings();
+    });
+  }
+
+  const closeBtn = modal.querySelector(".gem-welcome-modal__close");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => closeModal({ persistDismiss: true }));
+  }
+}
+
+function setupModalHandlers(modal, options = {}) {
   let escapeUnsub = null;
 
-  function closeModal() {
-    if (typeof escapeUnsub === 'function') escapeUnsub();
+  function closeModal(closeOpts = {}) {
+    const persist = closeOpts.persistDismiss !== false && options.trackDismiss !== false;
+    if (persist) persistWelcomeDismissed();
+
+    if (typeof escapeUnsub === "function") escapeUnsub();
     escapeUnsub = null;
-    if (modal && typeof window.gemLayerRelease === 'function') {
+    if (modal && typeof window.gemLayerRelease === "function") {
       window.gemLayerRelease(modal);
     }
     if (modal && modal.parentNode) {
@@ -209,123 +588,107 @@ function setupModalHandlers(modal) {
     }
   }
 
-  closeButton.addEventListener('click', () => {
-    closeModal();
-    if (window.openGemmaSettings) {
-      window.openGemmaSettings();
+  bindWelcomeGuideInteractions(modal, closeModal);
+
+  if (typeof window.gemLayerBindEscape === "function") {
+    escapeUnsub = window.gemLayerBindEscape(() => closeModal({ persistDismiss: true }), {
+      whileConnected: () => {
+        const el = document.getElementById("gem-welcome-modal");
+        return !!(el && el.isConnected);
+      },
+    });
+  }
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) {
+      closeModal({ persistDismiss: true });
     }
   });
 
-  if (typeof window.gemLayerBindEscape === 'function') {
-    escapeUnsub = window.gemLayerBindEscape(closeModal, {
-      whileConnected: () => {
-        const el = document.getElementById('gem-welcome-modal');
-        return !!(el && el.isConnected);
-      }
-    });
-  } else {
-    function handleEscape(event) {
-      if (event.key === 'Escape') {
-        closeModal();
-        document.removeEventListener('keydown', handleEscape);
-      }
+  requestAnimationFrame(() => {
+    const panel = modal.querySelector(".gem-welcome-modal__panel");
+    const focusEl = modal.querySelector("#gem-welcome-modal-got-it") || panel;
+    try {
+      if (panel) panel.tabIndex = -1;
+      focusEl.focus({ preventScroll: true });
+    } catch (_) {
+      try {
+        focusEl.focus();
+      } catch (_) {}
     }
-    document.addEventListener('keydown', handleEscape);
-  }
 
-  modal.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeModal();
+    if (options.scrollToWhatsNew) {
+      const block = modal.querySelector("#gem-welcome-section-whats-new");
+      if (block) block.scrollIntoView({ block: "start" });
     }
   });
 
   return closeModal;
 }
 
-// Welcome Modal for Gemma
+function mountWelcomeModal(options = {}) {
+  const existingModal = document.getElementById("gem-welcome-modal");
+  if (existingModal) existingModal.remove();
+
+  document.body.insertAdjacentHTML("beforeend", createWelcomeModalHTML(options));
+
+  const modal = document.getElementById("gem-welcome-modal");
+  if (!modal) return;
+
+  const emptyHint = document.createElement("p");
+  emptyHint.className = "gem-welcome-search-empty";
+  emptyHint.hidden = true;
+  emptyHint.textContent = "No features match your search. Try another keyword.";
+  const searchWrap = modal.querySelector(".gem-welcome-search-wrap");
+  if (searchWrap) searchWrap.insertAdjacentElement("afterend", emptyHint);
+
+  if (typeof window.gemLayerRaise === "function") {
+    window.gemLayerRaise(modal, { tier: "modal" });
+  }
+
+  setupModalHandlers(modal, options);
+}
+
 function initializeWelcomeModal() {
-  console.log("[Gem] Initializing welcome modal...");
+  const currentVersion = getManifestVersion();
+  if (!currentVersion || !chrome?.storage?.sync) return;
 
-  // Check if we should show the welcome modal
-  chrome.storage.sync.get(['welcomeModalShown', 'extensionVersion'], (result) => {
-    const currentVersion = chrome.runtime.getManifest().version;
-    const lastShownVersion = result.extensionVersion;
-    const hasBeenShown = result.welcomeModalShown;
+  chrome.storage.sync.get(
+    [GEM_WELCOME_DISMISSED_VERSION_KEY, "welcomeModalShown", "extensionVersion"],
+    (result) => {
+      let dismissedVersion = result[GEM_WELCOME_DISMISSED_VERSION_KEY];
+      if (
+        dismissedVersion == null &&
+        result.welcomeModalShown &&
+        result.extensionVersion === currentVersion
+      ) {
+        dismissedVersion = currentVersion;
+      }
 
-    console.log("[Gem] Welcome modal check:", {
-      currentVersion,
-      lastShownVersion,
-      hasBeenShown
-    });
+      if (dismissedVersion === currentVersion) return;
 
-    // Show modal if:
-    // 1. Never shown before, OR
-    // 2. Version has changed (update)
-    if (!hasBeenShown || lastShownVersion !== currentVersion) {
-      console.log("[Gem] Showing welcome modal");
-      showWelcomeModal();
-
-      // Mark as shown and store current version
-      chrome.storage.sync.set({
-        welcomeModalShown: true,
-        extensionVersion: currentVersion
+      const isUpdate = dismissedVersion != null && dismissedVersion !== currentVersion;
+      mountWelcomeModal({
+        showWhatsNew: isUpdate,
+        scrollToWhatsNew: isUpdate,
+        trackDismiss: true,
       });
-    } else {
-      console.log("[Gem] Welcome modal already shown, skipping");
     }
+  );
+}
+
+window.showWelcomeModal = function showWelcomeModalManual() {
+  const currentVersion = getManifestVersion();
+  const showWhatsNew = !!(GEM_WELCOME_WHATS_NEW[currentVersion]?.length);
+  mountWelcomeModal({
+    showWhatsNew,
+    scrollToWhatsNew: false,
+    trackDismiss: false,
   });
-}
-
-// Function to show the welcome modal (used by initializeWelcomeModal)
-function showWelcomeModal() {
-
-  // Create modal HTML
-  const modalHTML = createWelcomeModalHTML();
-
-  // Add modal to page
-  document.body.insertAdjacentHTML('beforeend', modalHTML);
-
-  const modal = document.getElementById('gem-welcome-modal');
-
-  if (typeof window.gemLayerRaise === 'function') {
-    window.gemLayerRaise(modal, { tier: 'modal' });
-  }
-
-  // Set up event handlers
-  setupModalHandlers(modal);
-
-  console.log("[Gem] Welcome modal displayed");
-}
-
-// Function to manually show the welcome modal (for settings panel)
-window.showWelcomeModal = function() {
-  // Remove any existing modal first
-  const existingModal = document.getElementById('gem-welcome-modal');
-  if (existingModal) {
-    existingModal.remove();
-  }
-
-  // Create modal HTML
-  const modalHTML = createWelcomeModalHTML();
-
-  // Add modal to page
-  document.body.insertAdjacentHTML('beforeend', modalHTML);
-
-  const modal = document.getElementById('gem-welcome-modal');
-
-  if (typeof window.gemLayerRaise === 'function') {
-    window.gemLayerRaise(modal, { tier: 'modal' });
-  }
-
-  // Set up event handlers
-  setupModalHandlers(modal);
-
-  console.log("[Gem] Welcome modal shown manually");
 };
 
-// Wait for page to be ready before initializing
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initializeWelcomeModal);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initializeWelcomeModal);
 } else {
   initializeWelcomeModal();
 }

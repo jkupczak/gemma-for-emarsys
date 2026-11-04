@@ -9,6 +9,8 @@ function gemToast(message, opts = {}) {
 // ------------------------------------------------------------
 const GEM_DEBUG_LOGGING_KEY = "gemDebugLogging";
 const GEM_ALT_TEXT_PREVIEW_OVERLAY_ACTIVE_KEY = "gemAltTextPreviewOverlayActive";
+const GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY = "gemTextHintsPreviewEnabled";
+const GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY = "gemTextHintsOverlayActive";
 const GEM_THEME_MODE_LOCAL_KEY = "gemThemeMode";
 const GEM_THEME_MODE_STORAGE_KEY = GEM_THEME_MODE_LOCAL_KEY;
 const GEM_RECENT_IMAGES_STORAGE_KEY = 'gemRecentImages';
@@ -1014,6 +1016,22 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         </div>
 
         <div class="gem-setting-section">
+          <h3>Text Hints</h3>
+          <div class="gem-setting gem-setting-condensed">
+            <div class="gem-e-switch-wrapper">
+              <label for="opt-text-hints-preview-enabled">Toggle Text Hints in preview</label>
+              <div class="gem-e-switch--fat e-switch">
+                <input type="checkbox" class="e-switch__input" id="opt-text-hints-preview-enabled" checked>
+                <label class="e-switch__toggle" for="opt-text-hints-preview-enabled"></label>
+              </div>
+            </div>
+            <p class="sub-label">
+              When enabled, the desktop email preview shows Text Hints: a ↵ on single <code>&lt;br&gt;</code> line breaks (not consecutive breaks) and a faded pink dot on each non-breaking space (<code>&amp;nbsp;</code>). You can also toggle this from the campaign preview toolbar.
+            </p>
+          </div>
+        </div>
+
+        <div class="gem-setting-section">
           <h3>ALT Text Preview</h3>
           <div class="gem-setting gem-setting-condensed">
             <div class="gem-e-switch-wrapper">
@@ -1916,6 +1934,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         gemLinkHighlightShowUrls: "hide-urls",
         gemAltTextPreviewEnabled: true,
         [GEM_ALT_TEXT_PREVIEW_OVERLAY_ACTIVE_KEY]: true,
+        [GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY]: true,
+        [GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY]: true,
         gemAltTextVisibility: "always-show",
         gemBlockTargetingPreviewEnabled: true,
         gemBlockTargetingVisibility: "always-show",
@@ -2010,6 +2030,13 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           altTextEnabledEl.checked =
             settings.gemAltTextPreviewEnabled !== false &&
             settings[GEM_ALT_TEXT_PREVIEW_OVERLAY_ACTIVE_KEY] !== false;
+        }
+
+        const textHintsEnabledEl = document.getElementById("opt-text-hints-preview-enabled");
+        if (textHintsEnabledEl) {
+          textHintsEnabledEl.checked =
+            settings[GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY] !== false &&
+            settings[GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY] !== false;
         }
 
         const linkHighlightEnabledEl = document.getElementById("opt-link-highlight-preview-enabled");
@@ -2226,6 +2253,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
               document.getElementById("opt-link-highlight-preview-enabled")?.checked ?? true,
             gemLinkHighlightShowUrls:
               document.getElementById("opt-link-highlight-show-urls")?.value ?? "hide-urls",
+            [GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY]:
+              document.getElementById("opt-text-hints-preview-enabled")?.checked ?? true,
+            [GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY]:
+              document.getElementById("opt-text-hints-preview-enabled")?.checked ?? true,
             gemAltTextPreviewEnabled:
               document.getElementById("opt-alt-text-preview-enabled")?.checked ?? true,
             [GEM_ALT_TEXT_PREVIEW_OVERLAY_ACTIVE_KEY]:
@@ -2440,6 +2471,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       "opt-custom-paste-anchor",
       "opt-link-highlight-preview-enabled",
       "opt-link-highlight-show-urls",
+      "opt-text-hints-preview-enabled",
       "opt-alt-text-preview-enabled",
       "opt-alt-text-visibility",
       "opt-block-targeting-preview-enabled",
@@ -3375,30 +3407,6 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     loadSettings();
     attachListeners();
 
-    // Check if this is the first time settings panel is opened
-    chrome.storage.sync.get(['settingsPanelOpened'], (result) => {
-      const hasBeenOpened = result.settingsPanelOpened;
-
-      if (!hasBeenOpened) {
-        // First time opening - hide welcome link
-        const welcomeLink = panelEl.querySelector(".gem-welcome-link");
-        if (welcomeLink) {
-          welcomeLink.style.display = "none";
-        }
-
-        // Mark as opened
-        chrome.storage.sync.set({ settingsPanelOpened: true });
-        console.log("[Gem] First time opening settings panel - welcome link hidden");
-      } else {
-        // Subsequent opens - ensure welcome link is visible
-        const welcomeLink = panelEl.querySelector(".gem-welcome-link");
-        if (welcomeLink) {
-          welcomeLink.style.display = "";
-        }
-        console.log("[Gem] Settings panel opened before - welcome link visible");
-      }
-    });
-
     requestAnimationFrame(() => {
       panelEl.style.right = "0";
       isOpen = true;
@@ -3752,6 +3760,22 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
             altTextEnabledEl.checked =
               result.gemAltTextPreviewEnabled !== false &&
               result[GEM_ALT_TEXT_PREVIEW_OVERLAY_ACTIVE_KEY] !== false;
+          }
+        );
+      }
+    }
+    if (changes[GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY] || changes[GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY]) {
+      const textHintsEnabledEl = document.getElementById("opt-text-hints-preview-enabled");
+      if (textHintsEnabledEl) {
+        chrome.storage.sync.get(
+          {
+            [GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY]: true,
+            [GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY]: true,
+          },
+          (result) => {
+            textHintsEnabledEl.checked =
+              result[GEM_TEXT_HINTS_PREVIEW_ENABLED_KEY] !== false &&
+              result[GEM_TEXT_HINTS_OVERLAY_ACTIVE_KEY] !== false;
           }
         );
       }

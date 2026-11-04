@@ -2,7 +2,6 @@
 (function () {
   'use strict';
 
-  const IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe-desktop';
   const BUTTON_GROUP_SELECTOR = 'cb-campaign-preview .e-buttongroup';
   const ANCHOR_SELECTOR = 'cb-highlight-editables-switch';
   const OVERLAY_CONTAINER_ID = 'gem-link-highlight-overlay-container';
@@ -38,6 +37,14 @@
   background: rgba(147, 197, 253, 0.14);
   box-shadow: inset 0 0 0 2px rgba(147, 197, 253, 0.48);
 }
+.gem-link-highlight-overlay--missing-editable {
+  background: rgba(220, 38, 38, 0.12);
+  box-shadow: inset 0 0 0 2px rgba(220, 38, 38, 0.55);
+}
+.gem-link-highlight-overlay--missing-locked {
+  background: rgba(248, 113, 113, 0.14);
+  box-shadow: inset 0 0 0 2px rgba(248, 113, 113, 0.5);
+}
 .gem-link-highlight-pip {
   position: absolute;
   top: -5px;
@@ -72,6 +79,19 @@
   color: #fff;
 }
 
+.gem-link-highlight-pip.gem-link-highlight-pip--missing-editable {
+  background: rgb(220, 38, 38);
+}
+.gem-link-highlight-pip--missing-editable {
+  color: #fff;
+}
+.gem-link-highlight-pip.gem-link-highlight-pip--missing-locked {
+  background: rgb(248, 113, 113);
+}
+.gem-link-highlight-pip--missing-locked {
+  color: #fff;
+}
+
 .gem-link-highlight-label {
   color: #fff;
   font-size: 10px;
@@ -92,24 +112,19 @@
 .gem-link-highlight-label--locked {
   background: rgba(147, 197, 253, 0.68);
 }
+.gem-link-highlight-label--missing-editable {
+  background: rgba(220, 38, 38, 0.72);
+}
+.gem-link-highlight-label--missing-locked {
+  background: rgba(248, 113, 113, 0.72);
+}
   `.trim();
 
   let isActive = false;
   let settingEnabled = true;
   let showUrls = false;
   let overlayContainer = null;
-  let iframeMutationObserver = null;
-  let lifecycleUnsub = null;
-  let currentIframe = null;
-  let debounceTimer = null;
-  let scrollHandler = null;
-  let resizeHandler = null;
   let buttonEl = null;
-
-  function debounce(fn, delay = 150) {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(fn, delay);
-  }
 
   function loadSettings(callback) {
     chrome.storage.sync.get({
@@ -157,8 +172,8 @@
 
     if (changes[STORAGE_SHOW_URLS_KEY]) {
       showUrls = changes[STORAGE_SHOW_URLS_KEY].newValue === 'show-urls';
-      if (isActive && settingEnabled && currentIframe) {
-        debounce(() => renderOverlays(currentIframe));
+      if (isActive && settingEnabled && window.gemPreviewOverlayScheduler) {
+        window.gemPreviewOverlayScheduler.scheduleContentRefresh();
       }
     }
   });
@@ -251,42 +266,15 @@
   }
 
   function enable() {
-    watchIframeLifecycle();
-    waitForIframeReady(bindToIframe);
+    if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+    }
   }
 
   function disable() {
-    if (lifecycleUnsub) {
-      lifecycleUnsub();
-      lifecycleUnsub = null;
-    }
-    if (iframeMutationObserver) {
-      iframeMutationObserver.disconnect();
-      iframeMutationObserver = null;
-    }
-    removeViewportListeners();
     clearOverlays();
-    currentIframe = null;
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-  }
-
-  function waitForIframeReady(callback) {
-    function tryReady() {
-      const iframe = document.querySelector(IFRAME_SELECTOR);
-      if (!iframe) return false;
-      const doc = iframe.contentDocument;
-      if (!doc || !doc.body) return false;
-      callback(iframe);
-      return true;
-    }
-
-    if (tryReady()) return;
-
-    if (typeof window.gemDomWatchWaitFor === 'function') {
-      window.gemDomWatchWaitFor(IFRAME_SELECTOR, function () {
-        tryReady();
-      });
+    if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
     }
   }
 
@@ -348,15 +336,6 @@
     return false;
   }
 
-  function isInsideGemOverlay(node) {
-    let el = node.nodeType === 1 ? node : node.parentElement;
-    while (el) {
-      if (el.id && el.id.startsWith('gem-')) return true;
-      el = el.parentElement;
-    }
-    return false;
-  }
-
   function truncateHref(href, maxLen = 48) {
     const raw = String(href || '').trim();
     if (!raw) return '(no href)';
@@ -380,9 +359,31 @@
     return false;
   }
 
-  function createLinkHighlightPip(doc, editable) {
+  function isInvalidLinkHighlightHref(href) {
+    const raw = String(href || '').trim();
+    if (!raw) return true;
+    return raw.toLowerCase() === '_blank';
+  }
+
+  function resolveLinkHighlightVariant(anchor) {
+    const editable = isEditableAnchor(anchor);
+    const hasHrefAttr = anchor && anchor.hasAttribute('href');
+    const href = hasHrefAttr ? String(anchor.getAttribute('href') || '').trim() : '';
+    const hasHref = !isInvalidLinkHighlightHref(href);
+
+    if (hasHref) {
+      return { variant: editable ? 'editable' : 'locked', href: href, hasHref: true };
+    }
+    return {
+      variant: editable ? 'missing-editable' : 'missing-locked',
+      href: href,
+      hasHref: false,
+    };
+  }
+
+  function createLinkHighlightPip(doc, variant, editable) {
     const pip = doc.createElement('span');
-    pip.className = 'gem-link-highlight-pip gem-link-highlight-pip--' + (editable ? 'editable' : 'locked');
+    pip.className = 'gem-link-highlight-pip gem-link-highlight-pip--' + variant;
     pip.setAttribute('aria-hidden', 'true');
     pip.innerHTML = editable ? SVG_LINK_EDITABLE : SVG_LINK_LOCKED;
     return pip;
@@ -401,22 +402,21 @@
     const scrollX = win.scrollX || 0;
     const scrollY = win.scrollY || 0;
 
-    doc.querySelectorAll('a[href]').forEach((anchor) => {
+    doc.querySelectorAll('a').forEach((anchor) => {
       if (isGemElement(anchor)) return;
 
-      const href = String(anchor.getAttribute('href') || '').trim();
-      if (!href) return;
+      const { variant, href, hasHref } = resolveLinkHighlightVariant(anchor);
 
       const rect = anchor.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
-      const editable = isEditableAnchor(anchor);
-      const variant = editable ? 'editable' : 'locked';
+      const editable = variant === 'editable' || variant === 'missing-editable';
 
       const overlay = doc.createElement('div');
       overlay.className = 'gem-link-highlight-overlay gem-link-highlight-overlay--' + variant;
       overlay.setAttribute('data-gem-link-id', getAnchorId(anchor));
       overlay.setAttribute('data-gem-link-editable', editable ? 'true' : 'false');
+      overlay.setAttribute('data-gem-link-has-href', hasHref ? 'true' : 'false');
       Object.assign(overlay.style, {
         position: 'absolute',
         left: (rect.left + scrollX) + 'px',
@@ -427,7 +427,7 @@
         boxSizing: 'border-box',
       });
 
-      overlay.appendChild(createLinkHighlightPip(doc, editable));
+      overlay.appendChild(createLinkHighlightPip(doc, variant, editable));
 
       if (showUrls && rect.width >= LABEL_MIN_WIDTH_PX) {
         const label = doc.createElement('span');
@@ -440,111 +440,15 @@
     });
   }
 
-  function removeViewportListeners() {
-    if (scrollHandler && currentIframe) {
-      try {
-        const win = currentIframe.contentWindow;
-        if (win) {
-          win.removeEventListener('scroll', scrollHandler);
-          win.removeEventListener('resize', resizeHandler);
-        }
-      } catch (_) {}
-    }
-    scrollHandler = null;
-    resizeHandler = null;
-  }
-
-  function attachViewportListeners(iframe) {
-    removeViewportListeners();
-
-    const win = iframe.contentWindow;
-    if (!win) return;
-
-    const onViewportChange = () => {
-      if (iframe !== currentIframe || !isActive) return;
-      debounce(() => renderOverlays(iframe));
-    };
-
-    scrollHandler = onViewportChange;
-    resizeHandler = onViewportChange;
-    win.addEventListener('scroll', scrollHandler, { passive: true });
-    win.addEventListener('resize', resizeHandler);
-  }
-
-  function bindToIframe(iframe) {
-    currentIframe = iframe;
-
-    const doc = iframe.contentDocument;
-    if (!doc || !doc.body) return;
-
-    attachViewportListeners(iframe);
-    debounce(() => renderOverlays(iframe));
-
-    if (iframeMutationObserver) {
-      iframeMutationObserver.disconnect();
-      iframeMutationObserver = null;
-    }
-
-    iframeMutationObserver = new MutationObserver((mutations) => {
-      if (iframe !== currentIframe) return;
-
-      let onlyOverlayChanges = true;
-      for (const m of mutations) {
-        if (isInsideGemOverlay(m.target)) continue;
-
-        const hasNonGemNode = (nodes) =>
-          Array.from(nodes).some((n) => n.nodeType === 1 && !isGemElement(n));
-
-        if (
-          hasNonGemNode(m.addedNodes)
-          || hasNonGemNode(m.removedNodes)
-          || m.type === 'characterData'
-          || m.type === 'attributes'
-        ) {
-          onlyOverlayChanges = false;
-          break;
-        }
-      }
-
-      if (onlyOverlayChanges) return;
-
-      debounce(() => renderOverlays(iframe));
-    });
-
-    iframeMutationObserver.observe(doc.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-    });
-  }
-
-  function watchIframeLifecycle() {
-    if (lifecycleUnsub) {
-      lifecycleUnsub();
-      lifecycleUnsub = null;
-    }
-
-    if (typeof window.gemDomWatchSubscribe !== 'function') return;
-
-    lifecycleUnsub = window.gemDomWatchSubscribe(function () {
-      if (!isActive) return;
-
-      const iframe = document.querySelector(IFRAME_SELECTOR);
-
-      if (!iframe && currentIframe) {
-        currentIframe = null;
-        clearOverlays();
-        if (iframeMutationObserver) {
-          iframeMutationObserver.disconnect();
-          iframeMutationObserver = null;
-        }
-        removeViewportListeners();
-      }
-
-      if (iframe && iframe !== currentIframe) {
-        waitForIframeReady(bindToIframe);
-      }
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.register('link-highlight', {
+      isEnabled() {
+        return settingEnabled && isActive;
+      },
+      refreshOnTextMutations: false,
+      onRefresh(iframe) {
+        renderOverlays(iframe);
+      },
     });
   }
 
@@ -552,6 +456,8 @@
     waitForButtonGroup();
     if (isActive) {
       enable();
+    } else if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
     }
   });
 

@@ -31,11 +31,44 @@ console.log("[Gem] bookmarks.js loaded");
     return `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }
 
+  function isEmarsysBookmarkHost(hostname) {
+    const host = String(hostname || "").toLowerCase();
+    return host === "emarsys.net" || host.endsWith(".emarsys.net");
+  }
+
+  function isEmarsysBookmarkHref(href) {
+    try {
+      return isEmarsysBookmarkHost(new URL(String(href || "").trim(), window.location.origin).hostname);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function normalizeBookmarkHref(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+
+    let candidate = trimmed;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(candidate);
+    } catch (_) {
+      return "";
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+
+    if (!isEmarsysBookmarkHost(parsed.hostname)) {
+      return parsed.href;
+    }
+
     const stable =
       typeof window.gemStableEmarsysHref === "function"
-        ? window.gemStableEmarsysHref(raw)
-        : String(raw || "").trim();
+        ? window.gemStableEmarsysHref(parsed.href)
+        : parsed.href;
     if (typeof window.gemCanonicalCampaignUrlFromHref === "function") {
       const canonical = window.gemCanonicalCampaignUrlFromHref(stable);
       if (canonical) {
@@ -48,14 +81,18 @@ console.log("[Gem] bookmarks.js loaded");
   }
 
   function resolveBookmarkNavigateHref(storedHref) {
-    let href =
+    const href = String(storedHref || "").trim();
+    if (!href) return href;
+    if (!isEmarsysBookmarkHref(href)) return href;
+
+    let resolved =
       typeof window.gemWithCurrentSessionId === "function"
-        ? window.gemWithCurrentSessionId(storedHref)
-        : storedHref;
+        ? window.gemWithCurrentSessionId(href)
+        : href;
     if (typeof window.gemWithEmailBasicsHash === "function") {
-      href = window.gemWithEmailBasicsHash(href);
+      resolved = window.gemWithEmailBasicsHash(resolved);
     }
-    return href;
+    return resolved;
   }
 
   function navigateToBookmarkHref(storedHref, options) {
@@ -201,6 +238,10 @@ console.log("[Gem] bookmarks.js loaded");
   function bookmarkHrefHint(href) {
     try {
       const url = new URL(href, window.location.origin);
+      if (!isEmarsysBookmarkHost(url.hostname)) {
+        const path = `${url.pathname || "/"}${url.search || ""}`;
+        return path && path !== "/" ? `${url.hostname}${path}` : url.hostname;
+      }
       const route = (url.searchParams.get("r") || "").trim();
       const id = (url.searchParams.get("id") || url.searchParams.get("camp_id") || "").trim();
       const parts = [url.pathname.replace(/^\//, "")];
@@ -364,12 +405,23 @@ console.log("[Gem] bookmarks.js loaded");
         <input type="search" class="gem-bookmarks-search" placeholder="Search bookmarks" aria-label="Search bookmarks" />
         <div class="gem-bookmarks-toolbar-actions">
           <button type="button" class="gem-bookmarks-add-btn">Bookmark this page</button>
+          <button type="button" class="gem-bookmarks-add-url-btn" aria-expanded="false">Add URL</button>
           <button type="button" class="gem-bookmarks-update-title-btn" hidden>Update title</button>
         </div>
       </div>
+      <form class="gem-bookmarks-add-url-form" hidden>
+        <label class="gem-bookmarks-add-url-label" for="gem-bookmarks-add-url-input">URL</label>
+        <input type="url" class="e-input" id="gem-bookmarks-add-url-input" placeholder="https://…" autocomplete="off" spellcheck="false" inputmode="url" />
+        <label class="gem-bookmarks-add-url-label" for="gem-bookmarks-add-url-title">Title (optional)</label>
+        <input type="text" class="e-input" id="gem-bookmarks-add-url-title" placeholder="Display name" maxlength="200" autocomplete="off" />
+        <div class="gem-bookmarks-add-url-actions">
+          <button type="submit" class="gem-bookmarks-add-url-save">Save bookmark</button>
+          <button type="button" class="gem-bookmarks-add-url-cancel">Cancel</button>
+        </div>
+      </form>
       <div class="gem-bookmarks-panel-content gem-scrollable">
         <div class="gem-bookmarks-list"></div>
-        <p class="gem-bookmarks-empty" hidden>No bookmarks yet. Use “Bookmark this page” to save the current URL.</p>
+        <p class="gem-bookmarks-empty" hidden>No bookmarks yet. Bookmark this page or add any URL you use often.</p>
         <p class="gem-bookmarks-no-results" hidden>No bookmarks match your search.</p>
       </div>
     `;
@@ -377,6 +429,13 @@ console.log("[Gem] bookmarks.js loaded");
     panel.querySelector(".gem-bookmarks-panel-close")?.addEventListener("click", hideBookmarksPanel);
     panel.querySelector(".gem-bookmarks-add-btn")?.addEventListener("click", addCurrentPageBookmark);
     panel.querySelector(".gem-bookmarks-update-title-btn")?.addEventListener("click", updateCurrentPageBookmarkTitle);
+    panel.querySelector(".gem-bookmarks-add-url-btn")?.addEventListener("click", () => toggleBookmarksAddUrlForm());
+    const addUrlForm = panel.querySelector(".gem-bookmarks-add-url-form");
+    addUrlForm?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      addCustomUrlBookmark();
+    });
+    panel.querySelector(".gem-bookmarks-add-url-cancel")?.addEventListener("click", () => toggleBookmarksAddUrlForm(false));
     const searchInput = panel.querySelector(".gem-bookmarks-search");
     if (searchInput) {
       searchInput.addEventListener("input", () => {
@@ -522,69 +581,8 @@ console.log("[Gem] bookmarks.js loaded");
       const main = document.createElement("div");
       main.className = "gem-bookmarks-row-main";
 
-      if (editingBookmarkId === bookmark.id) {
-        const input = document.createElement("input");
-        input.type = "text";
-        input.className = "gem-bookmarks-title-input";
-        input.value = bookmark.title;
-        input.maxLength = 200;
-        input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") input.blur();
-          if (e.key === "Escape") {
-            editingBookmarkId = null;
-            loadBookmarks((state) => renderBookmarksList(state.items));
-          }
-        });
-        input.addEventListener("blur", () => {
-          const nextTitle = String(input.value || "").trim() || bookmark.title;
-          editingBookmarkId = null;
-          loadBookmarks((state) => {
-            const idx = state.items.findIndex((b) => b.id === bookmark.id);
-            if (idx >= 0) {
-              const next = state.items.slice();
-              next[idx] = { ...next[idx], title: nextTitle };
-              saveBookmarksState({ items: next }, () => renderBookmarksList(next));
-            } else {
-              renderBookmarksList(state.items);
-            }
-          });
-        });
-        main.appendChild(input);
-        requestAnimationFrame(() => {
-          input.focus();
-          input.select();
-        });
-      } else {
-        const titleBtn = document.createElement("button");
-        titleBtn.type = "button";
-        titleBtn.className = "gem-bookmarks-title-btn";
-        titleBtn.textContent = bookmark.title || bookmark.href;
-        titleBtn.title = bookmark.href;
-        let titleClickTimer = null;
-        titleBtn.addEventListener("click", (e) => {
-          if (e.metaKey || e.ctrlKey) {
-            navigateToBookmarkHref(bookmark.href, { newTab: true });
-            return;
-          }
-          if (titleClickTimer) clearTimeout(titleClickTimer);
-          titleClickTimer = setTimeout(() => {
-            titleClickTimer = null;
-            navigateToBookmarkHref(bookmark.href);
-          }, 250);
-        });
-        titleBtn.addEventListener("dblclick", (e) => {
-          e.preventDefault();
-          if (titleClickTimer) clearTimeout(titleClickTimer);
-          titleClickTimer = null;
-          editingBookmarkId = bookmark.id;
-          loadBookmarks((state) => renderBookmarksList(state.items));
-        });
-        const subtitle = document.createElement("span");
-        subtitle.className = "gem-bookmarks-subtitle";
-        subtitle.textContent = bookmarkHrefHint(bookmark.href);
-        main.appendChild(titleBtn);
-        main.appendChild(subtitle);
-      }
+      const head = document.createElement("div");
+      head.className = "gem-bookmarks-row-head";
 
       const actions = document.createElement("div");
       actions.className = "gem-bookmarks-row-actions";
@@ -624,12 +622,80 @@ console.log("[Gem] bookmarks.js loaded");
         removeBookmarkWithUndo(bookmark);
       });
 
-      actions.appendChild(pinBtn);
       actions.appendChild(renameBtn);
       actions.appendChild(deleteBtn);
+      actions.appendChild(pinBtn);
+
+      if (editingBookmarkId === bookmark.id) {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "gem-bookmarks-title-input";
+        input.value = bookmark.title;
+        input.maxLength = 200;
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") input.blur();
+          if (e.key === "Escape") {
+            editingBookmarkId = null;
+            loadBookmarks((state) => renderBookmarksList(state.items));
+          }
+        });
+        input.addEventListener("blur", () => {
+          const nextTitle = String(input.value || "").trim() || bookmark.title;
+          editingBookmarkId = null;
+          loadBookmarks((state) => {
+            const idx = state.items.findIndex((b) => b.id === bookmark.id);
+            if (idx >= 0) {
+              const next = state.items.slice();
+              next[idx] = { ...next[idx], title: nextTitle };
+              saveBookmarksState({ items: next }, () => renderBookmarksList(next));
+            } else {
+              renderBookmarksList(state.items);
+            }
+          });
+        });
+        head.appendChild(input);
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+      } else {
+        const titleBtn = document.createElement("button");
+        titleBtn.type = "button";
+        titleBtn.className = "gem-bookmarks-title-btn";
+        titleBtn.textContent = bookmark.title || bookmark.href;
+        titleBtn.title = bookmark.href;
+        let titleClickTimer = null;
+        titleBtn.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey) {
+            navigateToBookmarkHref(bookmark.href, { newTab: true });
+            return;
+          }
+          if (titleClickTimer) clearTimeout(titleClickTimer);
+          titleClickTimer = setTimeout(() => {
+            titleClickTimer = null;
+            navigateToBookmarkHref(bookmark.href);
+          }, 250);
+        });
+        titleBtn.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          if (titleClickTimer) clearTimeout(titleClickTimer);
+          titleClickTimer = null;
+          editingBookmarkId = bookmark.id;
+          loadBookmarks((state) => renderBookmarksList(state.items));
+        });
+        head.appendChild(titleBtn);
+      }
+
+      head.appendChild(actions);
+      main.appendChild(head);
+
+      const subtitle = document.createElement("span");
+      subtitle.className = "gem-bookmarks-subtitle";
+      subtitle.textContent = bookmarkHrefHint(bookmark.href);
+      main.appendChild(subtitle);
+
       row.appendChild(grip);
       row.appendChild(main);
-      row.appendChild(actions);
       listEl.appendChild(row);
     });
   }
@@ -677,6 +743,80 @@ console.log("[Gem] bookmarks.js loaded");
 
   function refreshBookmarksPanel() {
     loadBookmarks((state) => renderBookmarksList(state.items));
+  }
+
+  function toggleBookmarksAddUrlForm(open) {
+    if (!bookmarksPanel) return;
+    const form = bookmarksPanel.querySelector(".gem-bookmarks-add-url-form");
+    const toggleBtn = bookmarksPanel.querySelector(".gem-bookmarks-add-url-btn");
+    if (!form) return;
+    const show = typeof open === "boolean" ? open : form.hidden;
+    form.hidden = !show;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", show ? "true" : "false");
+    if (!show) {
+      const urlInput = form.querySelector("#gem-bookmarks-add-url-input");
+      const titleInput = form.querySelector("#gem-bookmarks-add-url-title");
+      if (urlInput) urlInput.value = "";
+      if (titleInput) titleInput.value = "";
+      return;
+    }
+    const urlInput = form.querySelector("#gem-bookmarks-add-url-input");
+    requestAnimationFrame(() => urlInput && urlInput.focus());
+  }
+
+  function defaultTitleForBookmarkHref(href) {
+    try {
+      const url = new URL(href);
+      if (isEmarsysBookmarkHost(url.hostname)) {
+        const route = url.searchParams.get("r");
+        if (route) return route.split("/").filter(Boolean).pop() || href;
+      }
+      const path = `${url.pathname || ""}${url.search || ""}`.replace(/\/$/, "") || "/";
+      return path === "/" ? url.hostname : `${url.hostname}${path}`;
+    } catch (_) {
+      return href;
+    }
+  }
+
+  function addCustomUrlBookmark() {
+    if (!bookmarksPanel) return;
+    const urlInput = bookmarksPanel.querySelector("#gem-bookmarks-add-url-input");
+    const titleInput = bookmarksPanel.querySelector("#gem-bookmarks-add-url-title");
+    const href = normalizeBookmarkHref(urlInput && urlInput.value);
+    if (!href) {
+      showBookmarkToast("Enter a valid http or https URL.", "error");
+      urlInput && urlInput.focus();
+      return;
+    }
+    const title =
+      String((titleInput && titleInput.value) || "").trim() || defaultTitleForBookmarkHref(href);
+    loadBookmarks((state) => {
+      const existingIdx = state.items.findIndex((b) => b.href === href);
+      if (existingIdx >= 0) {
+        showBookmarkToast("That URL is already bookmarked.", "info");
+        refreshBookmarksPanel();
+        return;
+      }
+      if (state.items.length >= MAX_BOOKMARKS) {
+        showBookmarkToast(`Bookmark limit reached (${MAX_BOOKMARKS}). Remove one to add another.`, "error");
+        return;
+      }
+      const entry = {
+        id: generateBookmarkId(),
+        title,
+        href,
+        createdAt: Date.now(),
+        pinned: false,
+      };
+      const next = state.items.slice();
+      next.push(entry);
+      saveBookmarksState({ items: next }, (ok) => {
+        if (!ok) return;
+        showBookmarkToast("Bookmark added.", "success");
+        toggleBookmarksAddUrlForm(false);
+        refreshBookmarksPanel();
+      });
+    });
   }
 
   function addCurrentPageBookmark() {
@@ -760,6 +900,7 @@ console.log("[Gem] bookmarks.js loaded");
   function hideBookmarksPanel() {
     if (!bookmarksPanel || !bookmarksBackdrop) return;
     editingBookmarkId = null;
+    toggleBookmarksAddUrlForm(false);
     bookmarksPanel.dataset.gemPanelOpen = "0";
     bookmarksBackdrop.dataset.gemPanelOpen = "0";
     bookmarksPanel.classList.remove("gem-bookmarks-panel--open");
@@ -791,6 +932,7 @@ console.log("[Gem] bookmarks.js loaded");
       return false;
     }
     if (ae.classList && ae.classList.contains("gem-bookmarks-title-input")) return true;
+    if (ae.closest && ae.closest(".gem-bookmarks-add-url-form")) return true;
     const tag = (ae.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return true;
     if (ae.isContentEditable) return true;

@@ -29,6 +29,7 @@ console.log('[Gem] command-palette.js loaded');
     { id: 'campaign:mobile-sidepanel', label: 'Mobile Sidepanel', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-links', label: 'Highlight Links', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-alt-text', label: 'Highlight ALT Text', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
+    { id: 'campaign:text-hints', label: 'Toggle Text Hints', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-targeting', label: 'Highlight Visibility', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-editables', label: 'Highlight Editables', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:send-a-test', label: 'Send a Test', sectionId: 'campaign-collaborate', sectionTitle: 'QA' },
@@ -1178,6 +1179,7 @@ console.log('[Gem] command-palette.js loaded');
 
   window.gemToggleCommandPalette = togglePalette;
   window.gemOpenCommandPalette = openPalette;
+  window.gemActivateVerticalNavTab = activateVerticalNavTab;
 
   window.gemGetAssignablePaletteCommands = getAssignablePaletteCommands;
   window.gemIsPaletteCommandAvailableOnPage = gemIsPaletteCommandAvailableOnPage;

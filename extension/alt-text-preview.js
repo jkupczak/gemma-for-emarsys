@@ -3,7 +3,6 @@ console.log("[Gem] alt-text-preview.js loaded");
 (function () {
   "use strict";
 
-  const IFRAME_SELECTOR = "iframe.e-contentblocks-preview__iframe-desktop";
   const BUTTON_GROUP_SELECTOR = "cb-campaign-preview .e-buttongroup";
   const ANCHOR_SELECTOR = "cb-highlight-editables-switch";
   const OVERLAY_CONTAINER_ID = "gem-alt-text-overlay-container";
@@ -13,21 +12,11 @@ console.log("[Gem] alt-text-preview.js loaded");
   let settingEnabled = true;
   let settingVisibility = "always-show";
   let overlayContainer = null;
-  let iframeMutationObserver = null;
-  let lifecycleUnsub = null;
-  let currentIframe = null;
-  let debounceTimer = null;
   let hoverHandler = null;
   let hoverLeaveHandler = null;
+  let hoverIframe = null;
   let hoveredImgId = null;
   let buttonEl = null;
-  let scrollHandler = null;
-  let resizeHandler = null;
-
-  function debounce(fn, delay = 150) {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(fn, delay);
-  }
 
   // ── Settings ─────────────────────────────────────────
 
@@ -77,10 +66,9 @@ console.log("[Gem] alt-text-preview.js loaded");
 
     if (changes.gemAltTextVisibility) {
       settingVisibility = changes.gemAltTextVisibility.newValue || "always-show";
-    }
-
-    if (changes.gemAltTextVisibility && isActive && settingEnabled && currentIframe) {
-      renderOverlays(currentIframe);
+      if (isActive && settingEnabled && window.gemPreviewOverlayScheduler) {
+        window.gemPreviewOverlayScheduler.scheduleContentRefresh({ full: true });
+      }
     }
   });
 
@@ -162,45 +150,18 @@ console.log("[Gem] alt-text-preview.js loaded");
   }
 
   function enable() {
-    watchIframeLifecycle();
-    waitForIframeReady(bindToIframe);
+    if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+    }
   }
 
   function disable() {
-    if (lifecycleUnsub) {
-      lifecycleUnsub();
-      lifecycleUnsub = null;
-    }
-    if (iframeMutationObserver) {
-      iframeMutationObserver.disconnect();
-      iframeMutationObserver = null;
-    }
-    removeViewportListeners();
     removeHoverListeners();
     clearOverlays();
     hoveredImgId = null;
-    currentIframe = null;
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-  }
-
-  // ── Iframe readiness ──────────────────────────────────
-
-  function waitForIframeReady(callback) {
-    function tryReady() {
-      const iframe = document.querySelector(IFRAME_SELECTOR);
-      if (!iframe) return false;
-      const doc = iframe.contentDocument;
-      if (!doc || !doc.body) return false;
-      callback(iframe);
-      return true;
+    if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
     }
-
-    if (tryReady()) return;
-
-    window.gemDomWatchWaitFor(IFRAME_SELECTOR, function () {
-      tryReady();
-    });
   }
 
   // ── Overlay container ─────────────────────────────────
@@ -237,6 +198,7 @@ console.log("[Gem] alt-text-preview.js loaded");
 
   function attachHoverListeners(iframe) {
     detachHoverHandlers();
+    hoverIframe = iframe;
 
     const doc = iframe.contentDocument;
     if (!doc) return;
@@ -288,9 +250,9 @@ console.log("[Gem] alt-text-preview.js loaded");
   }
 
   function detachHoverHandlers() {
-    if (hoverHandler && currentIframe) {
+    if (hoverHandler && hoverIframe) {
       try {
-        const doc = currentIframe.contentDocument;
+        const doc = hoverIframe.contentDocument;
         if (doc) {
           doc.removeEventListener("mousemove", hoverHandler);
           doc.removeEventListener("mouseleave", hoverLeaveHandler);
@@ -299,6 +261,7 @@ console.log("[Gem] alt-text-preview.js loaded");
     }
     hoverHandler = null;
     hoverLeaveHandler = null;
+    hoverIframe = null;
   }
 
   function removeHoverListeners() {
@@ -389,133 +352,15 @@ console.log("[Gem] alt-text-preview.js loaded");
     });
   }
 
-  function removeViewportListeners() {
-    if (scrollHandler && currentIframe) {
-      try {
-        const win = currentIframe.contentWindow;
-        if (win) {
-          win.removeEventListener("scroll", scrollHandler);
-          win.removeEventListener("resize", resizeHandler);
-        }
-      } catch (_) {}
-    }
-    scrollHandler = null;
-    resizeHandler = null;
-  }
-
-  function attachViewportListeners(iframe) {
-    removeViewportListeners();
-
-    const win = iframe.contentWindow;
-    if (!win) return;
-
-    const onViewportChange = () => {
-      if (iframe !== currentIframe || !isActive) return;
-      debounce(() => renderOverlays(iframe));
-    };
-
-    scrollHandler = onViewportChange;
-    resizeHandler = onViewportChange;
-    win.addEventListener("scroll", scrollHandler, { passive: true });
-    win.addEventListener("resize", resizeHandler);
-  }
-
-  function isGemElement(el) {
-    if (el.id && el.id.startsWith("gem-")) return true;
-    if (el.classList) {
-      for (const cls of el.classList) {
-        if (cls.startsWith("gem-")) return true;
-      }
-    }
-    return false;
-  }
-
-  function isInsideGemOverlay(node) {
-    let el = node.nodeType === 1 ? node : node.parentElement;
-    while (el) {
-      if (el.id && el.id.startsWith("gem-")) return true;
-      el = el.parentElement;
-    }
-    return false;
-  }
-
-  // ── Bind to iframe ────────────────────────────────────
-
-  function bindToIframe(iframe) {
-    currentIframe = iframe;
-
-    const doc = iframe.contentDocument;
-    if (!doc || !doc.body) return;
-
-    attachViewportListeners(iframe);
-    debounce(() => renderOverlays(iframe));
-
-    if (iframeMutationObserver) {
-      iframeMutationObserver.disconnect();
-      iframeMutationObserver = null;
-    }
-
-    iframeMutationObserver = new MutationObserver((mutations) => {
-      if (iframe !== currentIframe) return;
-
-      let onlyOverlayChanges = true;
-      for (const m of mutations) {
-        if (isInsideGemOverlay(m.target)) continue;
-
-        const hasNonGemNode = (nodes) =>
-          Array.from(nodes).some((n) => n.nodeType === 1 && !isGemElement(n));
-
-        if (
-          hasNonGemNode(m.addedNodes) ||
-          hasNonGemNode(m.removedNodes) ||
-          m.type === "characterData" ||
-          m.type === "attributes"
-        ) {
-          onlyOverlayChanges = false;
-          break;
-        }
-      }
-
-      if (onlyOverlayChanges) return;
-
-      debounce(() => renderOverlays(iframe));
-    });
-
-    iframeMutationObserver.observe(doc.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-    });
-  }
-
-  // ── Iframe lifecycle watcher ──────────────────────────
-
-  function watchIframeLifecycle() {
-    if (lifecycleUnsub) {
-      lifecycleUnsub();
-      lifecycleUnsub = null;
-    }
-
-    lifecycleUnsub = window.gemDomWatchSubscribe(function () {
-      if (!isActive) return;
-
-      const iframe = document.querySelector(IFRAME_SELECTOR);
-
-      if (!iframe && currentIframe) {
-        currentIframe = null;
-        clearOverlays();
-        if (iframeMutationObserver) {
-          iframeMutationObserver.disconnect();
-          iframeMutationObserver = null;
-        }
-        removeViewportListeners();
-        removeHoverListeners();
-      }
-
-      if (iframe && iframe !== currentIframe) {
-        waitForIframeReady(bindToIframe);
-      }
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.register("alt-text", {
+      isEnabled() {
+        return settingEnabled && isActive;
+      },
+      refreshOnTextMutations: false,
+      onRefresh(iframe) {
+        renderOverlays(iframe);
+      },
     });
   }
 
@@ -524,6 +369,8 @@ console.log("[Gem] alt-text-preview.js loaded");
   loadSettings(() => {
     if (isActive) {
       enable();
+    } else if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
     }
     waitForButtonGroup();
   });

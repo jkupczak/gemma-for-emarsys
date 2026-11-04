@@ -554,6 +554,43 @@ vce-code-editor-toolbar .code-editor-toolbar-container {
     opacity: 1;
 }
 
+/* Image Properties dialog footer — favorite current URL */
+.gem-enhanced-image-properties-dialog .e-dialog__footer.gem-image-properties-footer {
+    display: flex;
+    flex-direction: row !important;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+}
+
+.gem-enhanced-image-properties-dialog .e-dialog__footer.gem-image-properties-footer > .e-buttongroup {
+    margin-left: auto;
+}
+
+.gem-enhanced-image-properties-dialog .gem-image-properties-fav-btn {
+    flex-shrink: 0;
+    order: -1;
+    border: 1px solid var(--token-box-default-border, #ccc);
+    background: transparent;
+    color: var(--token-icon-default-text, var(--token-box-default-text, #333));
+}
+
+.gem-enhanced-image-properties-dialog .gem-image-properties-fav-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.gem-enhanced-image-properties-dialog .gem-image-properties-fav-btn--favorited {
+    border-color: var(--token-button-highlight-background);
+    background: var(--token-button-highlight-background);
+    color: var(--token-button-highlight-text, #fff);
+}
+
+.gem-enhanced-image-properties-dialog .gem-image-properties-fav-btn--favorited .e-icon,
+.gem-enhanced-image-properties-dialog .gem-image-properties-fav-btn--favorited .e-icon-wrapper {
+    color: inherit;
+}
+
 /* Favorite star button */
 .gem-enhanced-image-properties-dialog #gem-recent-images-picker .gem-recent-image-fav-btn {
     position: absolute;
@@ -1000,6 +1037,116 @@ main {
 /* Snippets */
 /* ------------------------------------------------------------------------------------------------ */
 
+.gem-existing-name-combobox {
+    position: relative;
+    width: 100%;
+}
+
+.gem-existing-name-combobox-input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.gem-existing-name-combobox-panel {
+    display: none;
+    position: absolute;
+    z-index: 1000;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    box-sizing: border-box;
+    border: 1px solid var(--token-box-default-border, #d0d0d0);
+    border-radius: 6px;
+    background: var(--token-box-default-background, #fff);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
+}
+
+.gem-existing-name-combobox.is-open .gem-existing-name-combobox-panel {
+    display: block;
+}
+
+.gem-existing-name-combobox-panel.gem-existing-name-combobox-panel--floating {
+    display: none;
+    right: auto;
+    overflow: hidden;
+}
+
+.gem-existing-name-combobox-panel.gem-existing-name-combobox-panel--floating.gem-existing-name-combobox-panel--open {
+    display: flex;
+    flex-direction: column;
+}
+
+.gem-existing-name-combobox-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--token-box-default-border, #e8e8e8);
+}
+
+.gem-existing-name-combobox-search-icon {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    opacity: 0.65;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") center / contain no-repeat;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.gem-existing-name-combobox-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 32px;
+    box-sizing: border-box;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.gem-existing-name-combobox-search:focus {
+    outline: none;
+}
+
+.gem-existing-name-combobox-list {
+    max-height: 220px;
+    overflow: auto;
+    margin: 0;
+    padding: 4px 0;
+}
+
+.gem-existing-name-combobox-option {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    padding: 8px 12px;
+    font: inherit;
+    color: var(--token-text-default);
+    cursor: pointer;
+}
+
+.gem-existing-name-combobox-option.is-active,
+.gem-existing-name-combobox-option:hover,
+.gem-existing-name-combobox-option:focus {
+    background: var(--token-box-hover-background, rgba(0, 0, 0, 0.06));
+}
+
+.gem-existing-name-combobox-match {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.gem-existing-name-combobox-empty {
+    padding: 8px 12px;
+    color: var(--token-text-secondary, #666);
+    font-size: 0.875rem;
+}
+
 .gem-snippet-pers-badge {
     display: inline-flex;
     align-items: center;
@@ -1025,12 +1172,31 @@ main {
     margin-bottom: 4px;
 }
 
-#gem-snippet-modal .gem-snippet-modal-field-help {
-    display: block;
+#gem-snippet-modal .gem-snippet-modal-label-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+#gem-snippet-modal .gem-snippet-modal-label-row .gem-snippet-modal-field-label {
+    margin-bottom: 0;
+}
+
+#gem-snippet-modal .gem-snippet-modal-label-help {
+    min-width: unset !important;
+    width: 22px;
+    height: 22px;
+    padding: 0 !important;
     font-size: 12px;
-    line-height: 1.35;
+    font-weight: 700;
+    line-height: 1;
     opacity: 0.75;
-    margin: 0 0 8px;
+    flex-shrink: 0;
+}
+
+#gem-snippet-modal .gem-snippet-modal-label-help:hover {
+    opacity: 1;
 }
 
 #gem-snippet-modal .gem-snippet-modal-two-col {

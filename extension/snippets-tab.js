@@ -2899,8 +2899,37 @@ function buildGemSnippetPersPickerHtml(options = {}) {
 </div>`;
 }
 
+function escapeSnippetModalAttr(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+}
+
+function gemSnippetModalFieldLabelHtml(forId, label, tooltip) {
+  if (!tooltip) {
+    return `<label class="e-field__label gem-snippet-modal-field-label" for="${escapeSnippetModalAttr(forId)}">${label}</label>`;
+  }
+  const tip = escapeSnippetModalAttr(tooltip);
+  const aria = escapeSnippetModalAttr(`More information about ${label}`);
+  return `
+    <div class="gem-snippet-modal-label-row">
+      <label class="e-field__label gem-snippet-modal-field-label" for="${escapeSnippetModalAttr(forId)}">${label}</label>
+      <e-tooltip width="280" content="${tip}" permission="false">
+        <button type="button" class="gem-snippet-modal-label-help e-btn e-btn-borderless e-btn-onlyicon" aria-label="${aria}">?</button>
+      </e-tooltip>
+    </div>`;
+}
+
 // Function to create the snippet modal HTML
 function createSnippetModalHTML(isEditing = false) {
+  const variantsTip =
+    "A variant replaces the primary content above in the locations you check, for inserts, quick-insert shortcuts, and keyword swaps.";
+  const quickInsertTip =
+    "Assign a number so you can insert this snippet from the Gemma token menu with that key (when the menu is open).";
+  const keywordSwapTip =
+    "Optional keywords that swap to this snippet from the block toolbar, subject line, preview text, or conditional fields. Set match rules and which locations each keyword applies to.";
+
   return `
 <div id="gem-snippet-modal" style="position: fixed; top: 0; left: 0; z-index: 614; display: flex;
     width: 100%;
@@ -2927,7 +2956,7 @@ function createSnippetModalHTML(isEditing = false) {
       <div class="gem-snippet-modal-two-col">
         <div class="e-field gem-snippet-modal-stack">
           <label class="e-field__label gem-snippet-modal-field-label" for="gem-snippet-category-input">Category</label>
-          <input class="e-input" id="gem-snippet-category-input" type="text" placeholder="Optional category">
+          <div id="gem-snippet-category-combobox-mount" class="gem-snippet-category-combobox-mount"></div>
         </div>
         <div class="e-field gem-snippet-modal-stack">
           <label class="e-field__label gem-snippet-modal-field-label" for="gem-snippet-name-input">Name</label>
@@ -2952,18 +2981,16 @@ function createSnippetModalHTML(isEditing = false) {
         </div>
       </div>
       <div class="e-field gem-snippet-modal-stack">
-        <label class="e-field__label gem-snippet-modal-field-label" for="gem-add-snippet-variant-btn">Variants</label>
-        <div class="gem-snippet-modal-field-help">A variant replaces the primary content above in the locations you check, for inserts, quick-insert shortcuts and keyword swaps.</div>
+        ${gemSnippetModalFieldLabelHtml("gem-add-snippet-variant-btn", "Variants", variantsTip)}
         <div id="gem-snippet-variants"></div>
         <button class="e-btn" id="gem-add-snippet-variant-btn" type="button" style="width: 100%; margin-top: 8px;">+ Add a Variant</button>
       </div>
       <div class="e-field gem-snippet-modal-stack">
-        <label class="e-field__label gem-snippet-modal-field-label" for="gem-snippet-shortcut-select">Quick-insert shortcut</label>
-        <div class="gem-snippet-modal-field-help">Lets you insert this snippet from the Gemma Token menu by pressing this number.</div>
+        ${gemSnippetModalFieldLabelHtml("gem-snippet-shortcut-select", "Quick-insert shortcut", quickInsertTip)}
         <select class="e-input" id="gem-snippet-shortcut-select"><option value="0">Not assigned</option></select>
       </div>
       <div class="e-field gem-snippet-modal-stack" style="margin-top: 6px;">
-        <label class="e-field__label gem-snippet-modal-field-label" for="gem-add-swap-keyword-btn">Keyword swap</label>
+        ${gemSnippetModalFieldLabelHtml("gem-add-swap-keyword-btn", "Keyword swap", keywordSwapTip)}
         <div id="gem-swap-keywords-header" style="display:none; gap:10px; align-items:flex-end; margin-bottom:4px;">
           <div style="width:100%;">Optional Keyword for Swapping</div>
           <div style="min-width:120px;">Swap Method</div>
@@ -3131,6 +3158,44 @@ function initializeSnippetsTab() {
   function normalizeSnippetCategory(category) {
     const c = (category || '').trim();
     return c ? c : UNCATEGORIZED_LABEL;
+  }
+
+  function collectSnippetCategoryNameOptions(snippets) {
+    const seen = new Set();
+    const out = [];
+    (Array.isArray(snippets) ? snippets : []).forEach((snippet) => {
+      const raw = String((snippet && snippet.category) || '').trim();
+      if (!raw || raw === UNCATEGORIZED_LABEL) return;
+      const key = raw.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(raw);
+    });
+    out.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    return out;
+  }
+
+  function mountSnippetCategoryCombobox(snippets, initialValue) {
+    const mount = document.getElementById('gem-snippet-category-combobox-mount');
+    if (!mount || typeof window.gemMountExistingNameCombobox !== 'function') return null;
+    return window.gemMountExistingNameCombobox({
+      mount,
+      names: collectSnippetCategoryNameOptions(snippets),
+      value: initialValue || '',
+      inputId: 'gem-snippet-category-input',
+      placeholder: 'Optional category',
+      ariaLabel: 'Snippet category',
+    });
+  }
+
+  function readSnippetCategoryValue() {
+    const mount = document.getElementById('gem-snippet-category-combobox-mount');
+    const wrap = mount && mount.querySelector('.gem-existing-name-combobox');
+    if (wrap && typeof window.gemExistingNameComboboxGetValue === 'function') {
+      return window.gemExistingNameComboboxGetValue(wrap);
+    }
+    const input = document.getElementById('gem-snippet-category-input');
+    return input ? String(input.value || '').trim() : '';
   }
 
   function escapeHtmlText(value) {
@@ -5744,13 +5809,14 @@ function initializeSnippetsTab() {
         const addBtn = document.getElementById('gem-add-swap-keyword-btn');
         const variantsContainer = document.getElementById('gem-snippet-variants');
         const shortcutSelect = document.getElementById('gem-snippet-shortcut-select');
-        const categoryInput = document.getElementById('gem-snippet-category-input');
         const nameInput = document.getElementById('gem-snippet-name-input');
         const descInput = document.getElementById('gem-snippet-description-input');
         const favBtn = document.getElementById('gem-modal-favorite-btn');
 
+        getSnippets((allSnippets) => {
+          mountSnippetCategoryCombobox(allSnippets, editingSnippet ? (editingSnippet.category || '') : '');
+
         if (editingSnippet) {
-          if (categoryInput) categoryInput.value = editingSnippet.category || '';
           if (nameInput) {
             nameInput.value = editingSnippet.name;
             nameInput.focus();
@@ -5795,6 +5861,7 @@ function initializeSnippetsTab() {
           setGemModalFavoriteState(false);
         }
         refreshSnippetModalEslValidators();
+        });
       });
     }
 
@@ -5903,7 +5970,6 @@ function initializeSnippetsTab() {
     const okBtn = document.getElementById('gem-modal-ok-btn');
     if (okBtn && (okBtn.disabled || okBtn.getAttribute('aria-disabled') === 'true')) return;
 
-    const categoryInput = document.getElementById('gem-snippet-category-input');
     const nameInput = document.getElementById('gem-snippet-name-input');
     const codeInput = document.getElementById('gem-snippet-code-input');
     const descInput = document.getElementById('gem-snippet-description-input');
@@ -5917,7 +5983,7 @@ function initializeSnippetsTab() {
       return;
     }
 
-    const category = categoryInput ? categoryInput.value.trim() : '';
+    const category = readSnippetCategoryValue();
     const name = nameInput.value.trim();
     const mainSource = readMainSnippetSourceFromUI();
     const description = descInput ? descInput.value.trim() : '';

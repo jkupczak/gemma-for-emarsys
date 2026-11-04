@@ -2526,9 +2526,30 @@ console.log("[Gem] recent-campaigns.js loaded");
   }
 
   function getRecentCampaignsShortcutLabel() {
-    return typeof window.gemPanelShortcutLabel === "function"
-      ? window.gemPanelShortcutLabel("/")
-      : "CTRL+/";
+    if (typeof window.gemModCombo === "function") {
+      return `${window.gemModCombo("/")} or ${window.gemModCombo("O")}`;
+    }
+    return "CTRL+/ or CTRL+O";
+  }
+
+  function isRecentCampaignsPanelShortcut(e) {
+    const k = e.key || "";
+    if (k === "/") return true;
+    return k.toLowerCase() === "o";
+  }
+
+  function runRecentCampaignsPanelShortcut() {
+    const notesEl = document.getElementById("gem-notes-panel");
+    const notesOpen = !!(notesEl && notesEl.dataset.gemPanelOpen === "1");
+    const bookmarksEl = document.getElementById("gem-bookmarks-panel");
+    const bookmarksOpen = !!(bookmarksEl && bookmarksEl.dataset.gemPanelOpen === "1");
+    if (notesOpen || bookmarksOpen) {
+      if (notesOpen) dispatchGemPanelClose("CLOSE_NOTES");
+      if (bookmarksOpen) dispatchGemPanelClose("CLOSE_BOOKMARKS");
+      showRecentPanel();
+    } else {
+      toggleRecentPanel();
+    }
   }
 
   function buildUi5RecentNavItem(navRoot) {
@@ -2729,7 +2750,7 @@ console.log("[Gem] recent-campaigns.js loaded");
     const includeSearch = options.includeSearch === true;
     const ae = document.activeElement;
     if (!ae) return false;
-    // Allow Cmd+/ to toggle while search is focused unless includeSearch is set.
+    // Allow Cmd+/ or Cmd+O to toggle while search is focused unless includeSearch is set.
     if (
       !includeSearch &&
       ae.classList &&
@@ -2751,21 +2772,10 @@ console.log("[Gem] recent-campaigns.js loaded");
     function handleKeyDown(e) {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.shiftKey || e.altKey) return;
-      const k = e.key || "";
-      if (k !== "/") return;
+      if (!isRecentCampaignsPanelShortcut(e)) return;
       if (recentCampaignsShortcutTypingTarget()) return;
 
-      const notesEl = document.getElementById("gem-notes-panel");
-      const notesOpen = !!(notesEl && notesEl.dataset.gemPanelOpen === "1");
-      const bookmarksEl = document.getElementById("gem-bookmarks-panel");
-      const bookmarksOpen = !!(bookmarksEl && bookmarksEl.dataset.gemPanelOpen === "1");
-      if (notesOpen || bookmarksOpen) {
-        if (notesOpen) dispatchGemPanelClose("CLOSE_NOTES");
-        if (bookmarksOpen) dispatchGemPanelClose("CLOSE_BOOKMARKS");
-        showRecentPanel();
-      } else {
-        toggleRecentPanel();
-      }
+      runRecentCampaignsPanelShortcut();
       e.preventDefault();
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();

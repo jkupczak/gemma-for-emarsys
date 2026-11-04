@@ -23,12 +23,14 @@ function initializeKeyboardShortcuts() {
 
   const DESKTOP_PREVIEW_IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe-desktop';
   const IFRAME_OVERLAY_PEEK_CLASS = 'gem-iframe-overlay-peek';
+  const IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS = 'gem-iframe-overlay-peek-simulate-hide';
   const IFRAME_OVERLAY_PEEK_STYLE_ID = 'gem-iframe-overlay-peek-styles';
   const IFRAME_OVERLAY_PEEK_DELAY_MS = 180;
   const IFRAME_OVERLAY_PEEK_CSS = `
 html.${IFRAME_OVERLAY_PEEK_CLASS} #gem-text-highlight-container,
 html.${IFRAME_OVERLAY_PEEK_CLASS} #gem-alt-text-overlay-container,
-html.${IFRAME_OVERLAY_PEEK_CLASS} #gem-link-highlight-overlay-container {
+html.${IFRAME_OVERLAY_PEEK_CLASS} #gem-link-highlight-overlay-container,
+html.${IFRAME_OVERLAY_PEEK_CLASS} #gem-text-hints-overlay-container {
   visibility: hidden !important;
   pointer-events: none !important;
 }
@@ -71,12 +73,17 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
   content: none !important;
   display: none !important;
 }
+html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-blocks-container] > [e-block][data-gem-block-targeting-visibility="hide"],
+html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-blocks-container] > [e-block]:has([data-gem-block-targeting-visibility="hide"]) {
+  display: none !important;
+}
   `.trim();
 
   let gemModalPeekActive = false;
   let iframeOverlayPeekActive = false;
   let iframeOverlayPeekTimer = null;
   let optionPeekKeyDown = false;
+  let optionPeekShiftHeld = false;
   let lastOptionPeekKeyEventKey = '';
 
   function gemGetOpenCompareModal() {
@@ -157,10 +164,26 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
     style.textContent = IFRAME_OVERLAY_PEEK_CSS;
   }
 
+  function applyIframeOverlayPeekSimulateHideToDoc(doc) {
+    if (!doc || !doc.documentElement) return;
+    const simulateHide = iframeOverlayPeekActive && optionPeekShiftHeld;
+    doc.documentElement.classList.toggle(IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS, simulateHide);
+  }
+
   function applyIframeOverlayPeekToDoc(doc, active) {
     if (!doc || !doc.documentElement) return;
     ensureIframeOverlayPeekStyles(doc);
     doc.documentElement.classList.toggle(IFRAME_OVERLAY_PEEK_CLASS, active);
+    if (!active) {
+      doc.documentElement.classList.remove(IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS);
+    } else {
+      applyIframeOverlayPeekSimulateHideToDoc(doc);
+    }
+  }
+
+  function syncIframeOverlayPeekSimulateHide() {
+    const doc = getDesktopPreviewIframeDoc();
+    if (doc) applyIframeOverlayPeekSimulateHideToDoc(doc);
   }
 
   function syncIframeOverlayPeekToIframe() {
@@ -256,12 +279,27 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
 
   function endIframeOverlayPeekFromOptionRelease() {
     clearIframeOverlayPeekTimer();
+    optionPeekShiftHeld = false;
     if (iframeOverlayPeekActive) gemSetIframeOverlayPeek(false);
+  }
+
+  function handleOptionPeekShiftModifierKeyDown(event) {
+    if (event.key !== 'Shift' || event.repeat) return;
+    if (!event.altKey) return;
+    if (!optionPeekKeyDown && !iframeOverlayPeekActive && !gemModalPeekActive) return;
+    optionPeekShiftHeld = true;
+    syncIframeOverlayPeekSimulateHide();
+  }
+
+  function handleOptionPeekShiftModifierKeyUp(event) {
+    if (event.key !== 'Shift') return;
+    optionPeekShiftHeld = false;
+    syncIframeOverlayPeekSimulateHide();
   }
 
   function handleOptionPeekKeyDown(event) {
     // Hold Alt/Option to peek — avoids typing Space into focused inputs.
-    if (!isAltPeekKey(event) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (!isAltPeekKey(event) || event.metaKey || event.ctrlKey) return;
 
     gemClearModalPeekIfStale();
 
@@ -278,6 +316,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
       }
 
       noteOptionPeekKeyDown(event);
+      optionPeekShiftHeld = !!event.shiftKey;
       gemSetModalPeek(true);
       event.preventDefault();
       event.stopPropagation();
@@ -293,6 +332,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
     }
 
     noteOptionPeekKeyDown(event);
+    optionPeekShiftHeld = !!event.shiftKey;
     scheduleIframeOverlayPeek();
   }
 
@@ -301,6 +341,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
     if (consumeDuplicateOptionPeekKeyEvent(event, 'up')) return;
 
     optionPeekKeyDown = false;
+    optionPeekShiftHeld = false;
 
     clearIframeOverlayPeekTimer();
     const hadModalPeek = gemModalPeekActive;
@@ -821,7 +862,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
 
           // Add the keyboard shortcut handler to the iframe
           iframeDoc.addEventListener('keydown', handleKeyDown, true);
-          iframeDoc.addEventListener('keyup', handleOptionPeekKeyUp, true);
+          iframeDoc.addEventListener('keyup', handleKeyUp, true);
           iframeDoc._gemKeyboardHandler = true;
 
           if (
@@ -1125,9 +1166,11 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token]::after {
     }
 
     handleOptionPeekKeyDown(event);
+    handleOptionPeekShiftModifierKeyDown(event);
   }
 
   function handleKeyUp(event) {
+    handleOptionPeekShiftModifierKeyUp(event);
     handleOptionPeekKeyUp(event);
   }
 
