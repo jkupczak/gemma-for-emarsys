@@ -1,9 +1,9 @@
 {
   "name": "Gemma for Emarsys",
-  "version": "19.0.0",
+  "version": "19.0.1",
   "manifest_version": 3,
   "description": "Enhances the Emarsys email editor with a settings panel and more!",
-  "permissions": ["storage", "tabs", "webNavigation", "clipboardRead"],
+  "permissions": ["storage", "tabs", "webNavigation"],
   "host_permissions": [
     "https://*.emarsys.net/*",
     "https://*.gservice.emarsys.net/*",

@@ -1006,74 +1006,9 @@ console.log('[Gem] snippet-context-menu.js loaded');
     }
 
     try {
-      if (command === 'paste' && navigator.clipboard && navigator.clipboard.readText) {
-        navigator.clipboard.readText().then((text) => {
-          if (ctx.type === 'contenteditable' && ctx.savedRange && ctx.doc) {
-            insertPlainViaRange(ctx, text);
-          } else if (ctx.type === 'textarea' || ctx.type === 'input') {
-            replaceTextControlSelection(ctx.element, text, ctx.selectionStart, ctx.selectionEnd);
-          } else if (ctx.type === 'codemirror') {
-            window.gemInsertSnippetIntoTarget(ctx, { content: text, name: text }, { mode: 'plain' });
-          }
-        }).catch(() => {
-          doc.execCommand('paste');
-        });
-        return;
-      }
       doc.execCommand(command);
     } catch (e) {
       console.warn('[Gem] Clipboard command failed:', command, e);
-    }
-  }
-
-  function insertPlainViaRange(ctx, text) {
-    if (!ctx.savedRange || !ctx.doc) return;
-    try {
-      const range = ctx.savedRange;
-      range.deleteContents();
-      range.insertNode(ctx.doc.createTextNode(String(text ?? '')));
-      const sel = ctx.doc.getSelection();
-      if (sel) {
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      ctx.element.dispatchEvent(new Event('input', { bubbles: true }));
-    } catch (_) {}
-  }
-
-  function replaceTextControlSelection(el, text, start, end) {
-    if (!el) return;
-    if (typeof window.gemInsertSnippetIntoTarget === 'function') {
-      // Prefer the shared insert path so Emarsys dirty/focus-out wiring runs.
-      window.gemInsertSnippetIntoTarget(
-        {
-          type: el.tagName.toLowerCase() === 'textarea' ? 'textarea' : 'input',
-          element: el,
-          doc: el.ownerDocument || document,
-          selectionStart: typeof start === 'number' ? start : el.selectionStart,
-          selectionEnd: typeof end === 'number' ? end : el.selectionEnd,
-        },
-        { content: String(text ?? ''), name: String(text ?? '') },
-        { mode: 'plain' }
-      );
-      return;
-    }
-    const s = typeof start === 'number' ? start : el.selectionStart;
-    const e = typeof end === 'number' ? end : el.selectionEnd;
-    const val = String(el.value ?? '');
-    const insert = String(text ?? '');
-    el.value = val.slice(0, s) + insert + val.slice(e);
-    const pos = s + insert.length;
-    el.selectionStart = pos;
-    el.selectionEnd = pos;
-    if (typeof window.gemMarkEmarsysTextControlDirty === 'function') {
-      window.gemMarkEmarsysTextControlDirty(el);
-    } else {
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    if (typeof window.gemNudgeEmarsysDirtyDetectionViaFocus === 'function') {
-      window.gemNudgeEmarsysDirtyDetectionViaFocus(el.ownerDocument || document, [el]);
     }
   }
 
