@@ -26,6 +26,31 @@ console.log("[Gem] recent-campaigns.js loaded");
   /** Same heuristic as page-title-updater.js: enabled save button means unsaved draft. */
   const DRAFT_SAVE_BUTTON_SELECTOR = "cb-draft-save-button button";
   const OPEN_GROUP_LIST_ID = "gem-recent-open-group-list";
+  const SECTION_SORT_STORAGE_KEYS = {
+    open: "gemRecentCampaignsOpenSort",
+    pinned: "gemRecentCampaignsPinnedSort",
+    edited: "gemRecentCampaignsEditedSort",
+  };
+  const SECTION_SORT_CHIP_LABELS = {
+    recent: "Sorted by recently viewed",
+    alpha: "Sorted alphabetically (A-Z)",
+    tab: "Sorted by tab order",
+  };
+  const SECTION_SORT_MENU_LABELS = {
+    recent: "Recently viewed",
+    alpha: "Alphabetical (A-Z)",
+    tab: "Tab order",
+  };
+  const SECTION_SORT_ARIA = {
+    open: "Already open campaigns",
+    pinned: "Pinned favorites",
+    edited: "Recently edited campaigns",
+  };
+  const SECTION_SORT_OPTION_IDS = {
+    open: ["recent", "alpha", "tab"],
+    pinned: ["recent", "alpha"],
+    edited: ["recent", "alpha"],
+  };
   const DRAWER_PREVIEW_ACTIVE_ROW_CLASS = "gem-recent-campaign-row--preview-active";
   const PREFLIGHT_LANGUAGE_ALERTS_KEY = "gemPreflightLanguageAlertsByCampaignV1";
 
@@ -66,6 +91,12 @@ console.log("[Gem] recent-campaigns.js loaded");
   let openCampaignKeys = {};
   /** Map tab id (string) -> whether that tab's draft save UI shows unsaved changes. */
   let openCampaignTabUnsaved = {};
+  /** Browser tab strip order (Emarsys campaign tabs), from background orderedTabIds. */
+  let openTabOrderIds = [];
+  const sectionSortModes = { open: "recent", pinned: "recent", edited: "recent" };
+  /** @type {null | "open" | "pinned" | "edited"} */
+  let activeSectionSortMenu = null;
+  let sectionSortMenuCloseBound = false;
   let recentOpenTabsPollTimer = null;
   let activeTabUnsavedPollTimer = null;
   let lastActiveTabUnsavedDom = null;
@@ -119,15 +150,55 @@ console.log("[Gem] recent-campaigns.js loaded");
     return JSON.stringify(sorted);
   }
 
-  function buildAlreadyOpenSectionFingerprint(openList, baseGroupTotals, filtersNarrowing) {
+  function isActiveTabDisplayEntry(entry) {
+    return !!(entry && entry.gemIsActiveTab);
+  }
+
+  function openListEntryMatchesActiveItem(entry, activeItem) {
+    if (!activeItem || !entry || isActiveTabDisplayEntry(entry)) return false;
+    const item = getRecentDisplayEntryPrimaryItem(entry);
+    if (!item) return false;
+    const aid = String(activeItem.id || "").trim();
+    const aurl = String(activeItem.urlBase || "").trim();
+    const id = String(item.id || "").trim();
+    const url = String(item.urlBase || "").trim();
+    return (aid && id === aid) || (aurl && url === aurl);
+  }
+
+  function buildSortedOpenSectionEntries(openList, activeItem) {
+    let list = Array.isArray(openList) ? openList.slice() : [];
+    if (activeItem) {
+      list = list.filter((entry) => !openListEntryMatchesActiveItem(entry, activeItem));
+      list.push({ type: "single", item: activeItem, gemIsActiveTab: true });
+    }
+    return sortRecentDisplayEntries(list, getSectionSortMode("open"), "open");
+  }
+
+  function buildAlreadyOpenSectionFingerprint(sortedOpenEntries, baseGroupTotals, filtersNarrowing) {
     const narrow = filtersNarrowing ? "1" : "0";
+    const entries = Array.isArray(sortedOpenEntries) ? sortedOpenEntries : [];
+    const activeEntry = entries.find(isActiveTabDisplayEntry);
+    const activeItem = activeEntry && activeEntry.item ? activeEntry.item : null;
+    const activeId = activeItem ? String(activeItem.id || "").trim() : "";
+    const activeUnsaved =
+      activeItem && isCampaignPage() && readDraftSaveButtonUnsavedFromDom() ? "1" : "0";
     const header = [
-      String((Array.isArray(openList) ? openList : []).length),
+      String(entries.length),
       String(baseGroupTotals && Number.isFinite(baseGroupTotals.open) ? baseGroupTotals.open : 0),
-      narrow
+      narrow,
+      activeId,
+      activeUnsaved,
+      normalizeOpenSectionSortMode(sectionSortModes.open)
     ].join("\t");
-    const rows = (Array.isArray(openList) ? openList : [])
+    const rows = entries
       .map((entry) => {
+        if (isActiveTabDisplayEntry(entry)) {
+          const item = activeItem || {};
+          const pin = isRecentDisplayEntryPinned(entry) ? "1" : "0";
+          const title = String(item.title || "").trim();
+          const subject = String(item.subject || "").trim();
+          return ["active", activeId, activeUnsaved, pin, title, subject].join("\t");
+        }
         const item = getRecentDisplayEntryPrimaryItem(entry) || {};
         const ub = getRecentDisplayEntryKey(entry) || String(item.urlBase || "").trim();
         const tid = getOpenTabIdForItem(item);
@@ -146,6 +217,276 @@ console.log("[Gem] recent-campaigns.js loaded");
       })
       .join("\n");
     return `${header}\n---\n${rows}`;
+  }
+
+  function normalizeOpenSectionSortMode(mode) {
+    const m = String(mode || "").trim().toLowerCase();
+    if (m === "alpha" || m === "tab") return m;
+    return "recent";
+  }
+
+  function getSectionSortOptionIds(section) {
+    const key = String(section || "open");
+    return SECTION_SORT_OPTION_IDS[key] || SECTION_SORT_OPTION_IDS.open;
+  }
+
+  function normalizeSectionSortMode(mode, section) {
+    const normalized = normalizeOpenSectionSortMode(mode);
+    const allowed = getSectionSortOptionIds(section);
+    if (!allowed.includes(normalized)) return "recent";
+    return normalized;
+  }
+
+  function getSectionSortMode(section) {
+    const key = String(section || "open");
+    return normalizeSectionSortMode(sectionSortModes[key] || "recent", key);
+  }
+
+  function setSectionSortMode(section, mode) {
+    const key = String(section || "open");
+    if (!SECTION_SORT_STORAGE_KEYS[key]) return;
+    sectionSortModes[key] = normalizeSectionSortMode(mode, key);
+  }
+
+  function loadSectionSortPreferences(callback) {
+    const defaults = {
+      [SECTION_SORT_STORAGE_KEYS.open]: "recent",
+      [SECTION_SORT_STORAGE_KEYS.pinned]: "recent",
+      [SECTION_SORT_STORAGE_KEYS.edited]: "recent",
+    };
+    try {
+      chrome.storage.sync.get(defaults, (res) => {
+        const rawOpen = res[SECTION_SORT_STORAGE_KEYS.open];
+        const rawPinned = res[SECTION_SORT_STORAGE_KEYS.pinned];
+        const rawEdited = res[SECTION_SORT_STORAGE_KEYS.edited];
+        sectionSortModes.open = normalizeSectionSortMode(rawOpen, "open");
+        sectionSortModes.pinned = normalizeSectionSortMode(rawPinned, "pinned");
+        sectionSortModes.edited = normalizeSectionSortMode(rawEdited, "edited");
+        const patch = {};
+        if (normalizeOpenSectionSortMode(rawPinned) !== sectionSortModes.pinned) {
+          patch[SECTION_SORT_STORAGE_KEYS.pinned] = sectionSortModes.pinned;
+        }
+        if (normalizeOpenSectionSortMode(rawEdited) !== sectionSortModes.edited) {
+          patch[SECTION_SORT_STORAGE_KEYS.edited] = sectionSortModes.edited;
+        }
+        if (Object.keys(patch).length) {
+          try {
+            chrome.storage.sync.set(patch);
+          } catch (_) {}
+        }
+        if (callback) callback(sectionSortModes);
+      });
+    } catch (_) {
+      sectionSortModes.open = "recent";
+      sectionSortModes.pinned = "recent";
+      sectionSortModes.edited = "recent";
+      if (callback) callback(sectionSortModes);
+    }
+  }
+
+  function saveSectionSortPreference(section, mode) {
+    const storageKey = SECTION_SORT_STORAGE_KEYS[section];
+    if (!storageKey) return;
+    try {
+      chrome.storage.sync.set({ [storageKey]: normalizeOpenSectionSortMode(mode) });
+    } catch (_) {}
+  }
+
+  function getOpenTabSortIndexForItem(item) {
+    const tid = getOpenTabIdForItem(item);
+    if (tid == null) return Number.MAX_SAFE_INTEGER;
+    const key = String(tid);
+    for (let i = 0; i < openTabOrderIds.length; i += 1) {
+      if (String(openTabOrderIds[i]) === key) return i;
+    }
+    return Number.MAX_SAFE_INTEGER;
+  }
+
+  function getOpenTabSortIndexForEntry(entry) {
+    if (!entry) return Number.MAX_SAFE_INTEGER;
+    let item = null;
+    if (entry.type === "group") {
+      const openSibling = entry.siblings.find((sibling) => getOpenMatchDetails(sibling).isOpen);
+      item = openSibling || getVersionGroupPrimaryItem(entry.siblings);
+    } else {
+      item = entry.item;
+    }
+    return getOpenTabSortIndexForItem(item);
+  }
+
+  function sortRecentDisplayEntries(entries, mode, section) {
+    const list = Array.isArray(entries) ? entries.slice() : [];
+    const normalized = normalizeOpenSectionSortMode(mode);
+    if (normalized === "alpha") {
+      list.sort((a, b) => {
+        const ta = String(getRecentDisplayEntryPrimaryItem(a)?.title || "").trim();
+        const tb = String(getRecentDisplayEntryPrimaryItem(b)?.title || "").trim();
+        const cmp = ta.localeCompare(tb, undefined, { sensitivity: "base" });
+        if (cmp !== 0) return cmp;
+        return getRecentDisplayEntryLastViewedAt(b) - getRecentDisplayEntryLastViewedAt(a);
+      });
+      return list;
+    }
+    if (normalized === "tab") {
+      list.sort((a, b) => {
+        const ia = getOpenTabSortIndexForEntry(a);
+        const ib = getOpenTabSortIndexForEntry(b);
+        if (ia !== ib) return ia - ib;
+        return getRecentDisplayEntryLastViewedAt(b) - getRecentDisplayEntryLastViewedAt(a);
+      });
+      return list;
+    }
+    if (section === "open") {
+      const byRecentDesc = (a, b) =>
+        getRecentDisplayEntryLastViewedAt(b) - getRecentDisplayEntryLastViewedAt(a);
+      const pinned = list
+        .filter((entry) => isRecentDisplayEntryPinned(entry))
+        .sort(byRecentDesc);
+      const unpinned = list
+        .filter((entry) => !isRecentDisplayEntryPinned(entry))
+        .sort(byRecentDesc);
+      return [...pinned, ...unpinned];
+    }
+    list.sort(
+      (a, b) => getRecentDisplayEntryLastViewedAt(b) - getRecentDisplayEntryLastViewedAt(a)
+    );
+    return list;
+  }
+
+  function closeSectionSortMenu() {
+    activeSectionSortMenu = null;
+    if (!recentPanel) return;
+    recentPanel.querySelectorAll(".gem-recent-open-sort-wrap").forEach((wrap) => {
+      const trigger = wrap.querySelector(".gem-recent-open-sort-chip");
+      const menu = wrap.querySelector(".gem-recent-open-sort-menu");
+      if (trigger) trigger.setAttribute("aria-expanded", "false");
+      if (menu) menu.hidden = true;
+    });
+  }
+
+  function ensureSectionSortMenuCloseListener() {
+    if (sectionSortMenuCloseBound) return;
+    sectionSortMenuCloseBound = true;
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!activeSectionSortMenu) return;
+        if (e.target && e.target.closest && e.target.closest(".gem-recent-open-sort-wrap")) return;
+        closeSectionSortMenu();
+      },
+      true
+    );
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeSectionSortMenu();
+    });
+  }
+
+  function buildSectionSortControl(section) {
+    ensureSectionSortMenuCloseListener();
+    const sectionKey = String(section || "open");
+    const wrap = document.createElement("div");
+    wrap.className = "gem-recent-open-sort-wrap";
+    wrap.dataset.gemRecentSortSection = sectionKey;
+
+    const mode = getSectionSortMode(sectionKey);
+    const menuOpen = activeSectionSortMenu === sectionKey;
+    const ariaSection = SECTION_SORT_ARIA[sectionKey] || "Campaigns";
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "gem-recent-open-sort-chip";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", menuOpen ? "true" : "false");
+    trigger.setAttribute("aria-label", `Sort ${ariaSection}: ${SECTION_SORT_CHIP_LABELS[mode]}`);
+
+    const label = document.createElement("span");
+    label.className = "gem-recent-open-sort-chip-label";
+    label.textContent = SECTION_SORT_CHIP_LABELS[mode] || SECTION_SORT_CHIP_LABELS.recent;
+
+    const caret = document.createElement("span");
+    caret.className = "gem-recent-open-sort-chip-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "▾";
+
+    trigger.appendChild(label);
+    trigger.appendChild(caret);
+
+    const menu = document.createElement("div");
+    menu.className = "gem-recent-open-sort-menu";
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-label", `Sort ${ariaSection}`);
+    menu.hidden = !menuOpen;
+
+    getSectionSortOptionIds(sectionKey).forEach((optionMode) => {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "gem-recent-open-sort-option";
+      opt.setAttribute("role", "option");
+      opt.setAttribute("aria-selected", optionMode === mode ? "true" : "false");
+      opt.dataset.gemOpenSortMode = optionMode;
+      opt.textContent = SECTION_SORT_MENU_LABELS[optionMode];
+      if (optionMode === mode) opt.classList.add("gem-recent-open-sort-option--active");
+      opt.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const next = normalizeSectionSortMode(optionMode, sectionKey);
+        if (next === getSectionSortMode(sectionKey)) {
+          closeSectionSortMenu();
+          return;
+        }
+        setSectionSortMode(sectionKey, next);
+        if (sectionKey === "open") {
+          stableOrderIds = null;
+          lastAlreadyOpenFingerprint = null;
+        }
+        saveSectionSortPreference(sectionKey, next);
+        closeSectionSortMenu();
+        renderRecentList();
+      });
+      menu.appendChild(opt);
+    });
+
+    trigger.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeSectionSortMenu === sectionKey) {
+        closeSectionSortMenu();
+        return;
+      }
+      closeSectionSortMenu();
+      activeSectionSortMenu = sectionKey;
+      menu.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+    });
+
+    wrap.appendChild(trigger);
+    wrap.appendChild(menu);
+    return wrap;
+  }
+
+  function createSectionHeaderWithSort(leftEl, section, showSort) {
+    const header = document.createElement("div");
+    header.className = showSort
+      ? "gem-recent-campaign-group-header gem-recent-campaign-group-header--with-sort"
+      : "gem-recent-campaign-group-header";
+    header.appendChild(leftEl);
+    if (showSort) header.appendChild(buildSectionSortControl(section));
+    return header;
+  }
+
+  function createOpenSectionHeader(visibleCount, totalCount, groupCountLabelFn) {
+    const openChip = document.createElement("span");
+    openChip.className = "gem-recent-campaign-open-chip";
+    openChip.textContent = `Already open (${groupCountLabelFn(visibleCount, totalCount)})`;
+    openChip.title = "Campaigns already open in browser tabs, including this tab.";
+    return createSectionHeaderWithSort(openChip, "open", visibleCount > 1);
+  }
+
+  function createTitledSectionHeaderWithSort(titleText, section, rowCount) {
+    const title = document.createElement("span");
+    title.className = "gem-recent-campaign-group-header-title";
+    title.textContent = titleText;
+    return createSectionHeaderWithSort(title, section, rowCount > 1);
   }
 
   function getCurrentUrl() {
@@ -951,6 +1292,10 @@ console.log("[Gem] recent-campaigns.js loaded");
 
   function getRecentDisplayEntryLastViewedAt(entry) {
     if (!entry) return 0;
+    if (isActiveTabDisplayEntry(entry)) {
+      const stored = entry.item && Number.isFinite(entry.item.lastViewedAt) ? entry.item.lastViewedAt : 0;
+      return Math.max(Date.now(), stored);
+    }
     if (entry.type === "group") {
       return Math.max(...entry.siblings.map((item) => item.lastViewedAt || 0), 0);
     }
@@ -2396,15 +2741,11 @@ console.log("[Gem] recent-campaigns.js loaded");
   function findDrawerCampaignRowByCampaignId(campaignId) {
     const id = String(campaignId || "").trim();
     if (!id || !recentPanel) return null;
-    const scopes = [
-      recentPanel.querySelector(".gem-recent-campaigns-list"),
-      recentPanel.querySelector(".gem-recent-campaigns-active-tab-slot"),
-    ].filter(Boolean);
-    for (const scope of scopes) {
-      const rows = scope.querySelectorAll(".gem-recent-campaign-row[data-gem-campaign-id]");
-      for (const row of rows) {
-        if (String(row.dataset.gemCampaignId || "").trim() === id) return row;
-      }
+    const list = recentPanel.querySelector(".gem-recent-campaigns-list");
+    if (!list) return null;
+    const rows = list.querySelectorAll(".gem-recent-campaign-row[data-gem-campaign-id]");
+    for (const row of rows) {
+      if (String(row.dataset.gemCampaignId || "").trim() === id) return row;
     }
     return null;
   }
@@ -2423,26 +2764,23 @@ console.log("[Gem] recent-campaigns.js loaded");
 
   function syncDrawerPreviewActiveRow() {
     if (!recentPanel) return;
-    const scopes = [
-      recentPanel.querySelector(".gem-recent-campaigns-list"),
-      recentPanel.querySelector(".gem-recent-campaigns-active-tab-slot"),
-    ].filter(Boolean);
+    const list = recentPanel.querySelector(".gem-recent-campaigns-list");
 
     if (!previewOpen || !previewCampaignId) {
-      scopes.forEach((scope) => {
-        scope.querySelectorAll(`.gem-recent-campaign-row.${DRAWER_PREVIEW_ACTIVE_ROW_CLASS}`).forEach((row) => {
+      if (list) {
+        list.querySelectorAll(`.gem-recent-campaign-row.${DRAWER_PREVIEW_ACTIVE_ROW_CLASS}`).forEach((row) => {
           row.classList.remove(DRAWER_PREVIEW_ACTIVE_ROW_CLASS);
         });
-      });
+      }
       return;
     }
 
     const row = findDrawerCampaignRowByCampaignId(previewCampaignId);
-    scopes.forEach((scope) => {
-      scope.querySelectorAll(`.gem-recent-campaign-row.${DRAWER_PREVIEW_ACTIVE_ROW_CLASS}`).forEach((activeRow) => {
+    if (list) {
+      list.querySelectorAll(`.gem-recent-campaign-row.${DRAWER_PREVIEW_ACTIVE_ROW_CLASS}`).forEach((activeRow) => {
         if (activeRow !== row) activeRow.classList.remove(DRAWER_PREVIEW_ACTIVE_ROW_CLASS);
       });
-    });
+    }
 
     if (row && !row.classList.contains(DRAWER_PREVIEW_ACTIVE_ROW_CLASS)) {
       row.classList.add(DRAWER_PREVIEW_ACTIVE_ROW_CLASS);
@@ -2597,7 +2935,6 @@ console.log("[Gem] recent-campaigns.js loaded");
           <button type="button" class="gem-recent-campaigns-panel-close" aria-label="Close Gemma Campaigns panel">✕</button>
         </div>
         <div class="gem-recent-campaigns-panel-content gem-scrollable">
-          <div class="gem-recent-campaigns-active-tab-slot"></div>
           <div class="gem-recent-campaigns-controls">
             <input type="text" class="gem-recent-campaigns-search" placeholder="Search campaigns" aria-label="Search recent campaigns" />
           </div>
@@ -2679,6 +3016,7 @@ console.log("[Gem] recent-campaigns.js loaded");
 
   function hideRecentPanel() {
     if (!recentPanel || !recentBackdrop) return;
+    closeSectionSortMenu();
     closeRecentCampaignRowMenu();
     closeCampaignPreview();
     tearDownDrawerPreviewPool();
@@ -3091,30 +3429,83 @@ console.log("[Gem] recent-campaigns.js loaded");
     return row;
   }
 
-  function appendActiveTabSection(container, item, statusOpts) {
-    const group = document.createElement("div");
-    group.className = "gem-recent-campaign-group gem-recent-campaign-group--active-tab";
-    const header = document.createElement("div");
-    header.className = "gem-recent-campaign-group-header";
-    const chip = document.createElement("span");
-    chip.className = "gem-recent-campaign-active-tab-chip";
-    chip.textContent = "Active tab";
-    header.appendChild(chip);
-    group.appendChild(header);
-    const list = document.createElement("div");
-    list.className = "gem-recent-campaign-group-list";
-    list.appendChild(
-      buildCampaignRow(item, {
-        activeUnsavedSlot: true,
-        showUnsavedNotice: readDraftSaveButtonUnsavedFromDom(),
-        preflightSummary: statusOpts && statusOpts.preflightSummary,
-        hidePreview: true,
-        hideEditContent: isCampaignPage(),
-        hideEditSettings: isCampaignManagerDetailsPage()
-      })
-    );
-    group.appendChild(list);
-    container.appendChild(group);
+  function buildActiveTabCampaignRow(item, statusOpts) {
+    const row = buildCampaignRow(item, {
+      activeUnsavedSlot: true,
+      showUnsavedNotice: readDraftSaveButtonUnsavedFromDom(),
+      preflightSummary: statusOpts && statusOpts.preflightSummary,
+      hidePreview: true,
+      hideEditContent: isCampaignPage(),
+      hideEditSettings: isCampaignManagerDetailsPage()
+    });
+    row.classList.add("gem-recent-campaign-row--active-tab");
+
+    const main = row.querySelector(".gem-recent-campaign-row-main");
+    const titleRow = row.querySelector(".gem-recent-campaign-title-row");
+    if (main && titleRow) {
+      const chip = document.createElement("span");
+      chip.className = "gem-recent-campaign-active-tab-chip";
+      chip.textContent = "Active tab";
+      main.insertBefore(chip, titleRow);
+    }
+    return row;
+  }
+
+  function findOpenGroupRowForEntry(openGroupList, entry) {
+    if (!openGroupList || !entry) return null;
+    if (isActiveTabDisplayEntry(entry)) {
+      return openGroupList.querySelector(".gem-recent-campaign-row--active-tab");
+    }
+    const item = getRecentDisplayEntryPrimaryItem(entry);
+    const id = String(item && item.id ? item.id : "").trim();
+    if (!id) return null;
+    const row = openGroupList.querySelector(`.gem-recent-campaign-row[data-gem-campaign-id="${id}"]`);
+    if (row && row.classList.contains("gem-recent-campaign-row--active-tab")) return null;
+    return row;
+  }
+
+  function populateOpenGroupList(openGroupList, sortedEntries, activeItem, rowOpts) {
+    if (!openGroupList) return;
+    openGroupList.innerHTML = "";
+    (Array.isArray(sortedEntries) ? sortedEntries : []).forEach((entry) => {
+      if (isActiveTabDisplayEntry(entry)) {
+        if (activeItem) {
+          openGroupList.appendChild(buildActiveTabCampaignRow(activeItem, rowOpts(activeItem)));
+        }
+        return;
+      }
+      openGroupList.appendChild(
+        buildRecentDisplayRow(entry, {
+          ...buildRecentDisplayRowOpts(entry, rowOpts),
+          showSwitchToTab: true
+        })
+      );
+    });
+  }
+
+  function syncOpenSectionListFromSort(openGroupList, sortedEntries, activeItem, rowOpts) {
+    if (!openGroupList) return;
+
+    let activeRow = openGroupList.querySelector(".gem-recent-campaign-row--active-tab");
+    if (activeItem) {
+      const freshActive = buildActiveTabCampaignRow(activeItem, rowOpts(activeItem));
+      if (activeRow) {
+        activeRow.replaceWith(freshActive);
+      } else {
+        openGroupList.appendChild(freshActive);
+      }
+      activeRow = openGroupList.querySelector(".gem-recent-campaign-row--active-tab");
+    } else if (activeRow) {
+      activeRow.remove();
+      activeRow = null;
+    }
+
+    const ordered = [];
+    (Array.isArray(sortedEntries) ? sortedEntries : []).forEach((entry) => {
+      const row = findOpenGroupRowForEntry(openGroupList, entry);
+      if (row) ordered.push(row);
+    });
+    ordered.forEach((node) => openGroupList.appendChild(node));
   }
 
   function countRecentGroupSizes(displayEntries) {
@@ -3141,7 +3532,6 @@ console.log("[Gem] recent-campaigns.js loaded");
     }
     const filtersContainer = panel.querySelector(".gem-recent-campaign-language-filters");
     const container = panel.querySelector(".gem-recent-campaigns-list");
-    const activeTabSlot = panel.querySelector(".gem-recent-campaigns-active-tab-slot");
     const searchInput = panel.querySelector(".gem-recent-campaigns-search");
     if (!container || !filtersContainer) return;
     if (searchInput && searchInput.value !== activeSearchQuery) {
@@ -3308,7 +3698,7 @@ console.log("[Gem] recent-campaigns.js loaded");
         const hasListOtherSection = listOtherForSection.length > 0;
         const hasActiveTabSection = !!activeItem;
 
-        let openCampaigns = [];
+        let inFlowOpen = [];
         let pinnedCampaigns = [];
         let recentlyEditedCampaigns = [];
 
@@ -3318,7 +3708,11 @@ console.log("[Gem] recent-campaigns.js loaded");
             .sort(
               (a, b) => getRecentDisplayEntryLastViewedAt(b) - getRecentDisplayEntryLastViewedAt(a)
             );
-          if (recentPanel && recentPanel.classList.contains("gem-recent-campaigns-panel--open")) {
+          if (
+            recentPanel &&
+            recentPanel.classList.contains("gem-recent-campaigns-panel--open") &&
+            getSectionSortMode("open") === "recent"
+          ) {
             if (!stableOrderIds) {
               stableOrderIds = sortedVisible.map((entry) => getRecentDisplayEntryKey(entry));
             } else {
@@ -3334,21 +3728,24 @@ console.log("[Gem] recent-campaigns.js loaded");
             }
           }
 
-          const inFlow = sortedVisible.filter((entry) => isRecentDisplayEntryOpen(entry));
-          openCampaigns = [
-            ...inFlow.filter((entry) => isRecentDisplayEntryPinned(entry)),
-            ...inFlow.filter((entry) => !isRecentDisplayEntryPinned(entry))
-          ];
-          pinnedCampaigns = sortedVisible.filter((entry) => isRecentDisplayEntryPinned(entry));
-          recentlyEditedCampaigns = sortedVisible.filter((entry) => {
-            return !isRecentDisplayEntryOpen(entry) && !isRecentDisplayEntryPinned(entry);
-          });
+          inFlowOpen = sortedVisible.filter((entry) => isRecentDisplayEntryOpen(entry));
+          pinnedCampaigns = sortRecentDisplayEntries(
+            sortedVisible.filter((entry) => isRecentDisplayEntryPinned(entry)),
+            getSectionSortMode("pinned"),
+            "pinned"
+          );
+          recentlyEditedCampaigns = sortRecentDisplayEntries(
+            sortedVisible.filter((entry) => {
+              return !isRecentDisplayEntryOpen(entry) && !isRecentDisplayEntryPinned(entry);
+            }),
+            getSectionSortMode("edited"),
+            "edited"
+          );
         }
 
         if (!hasMainRows && !hasListOtherSection && !hasActiveTabSection) {
           lastAlreadyOpenFingerprint = null;
           container.innerHTML = "";
-          if (activeTabSlot) activeTabSlot.innerHTML = "";
           filtersContainer.innerHTML = "";
           mountLanguageFilterChips();
           const empty = document.createElement("div");
@@ -3368,13 +3765,21 @@ console.log("[Gem] recent-campaigns.js loaded");
         }
 
         const filtersNarrowing = !!(activeLanguageFilter || String(activeSearchQuery || "").trim());
+        const sortedOpenSectionEntries = buildSortedOpenSectionEntries(inFlowOpen, activeItem);
+        const openCampaignsForPreview = sortedOpenSectionEntries.filter(
+          (entry) => !isActiveTabDisplayEntry(entry)
+        );
+        const openSectionVisibleCount = sortedOpenSectionEntries.length;
+        const openSectionTotalCount = baseGroupTotals.open + (activeItem ? 1 : 0);
+        const showOpenSection = openSectionVisibleCount > 0;
+
         const alreadyOpenFingerprint = buildAlreadyOpenSectionFingerprint(
-          openCampaigns,
+          sortedOpenSectionEntries,
           baseGroupTotals,
           filtersNarrowing
         );
         let preservedOpenListEl = null;
-        if (openCampaigns.length && alreadyOpenFingerprint === lastAlreadyOpenFingerprint) {
+        if (showOpenSection && alreadyOpenFingerprint === lastAlreadyOpenFingerprint) {
           const existing = container.querySelector(`#${OPEN_GROUP_LIST_ID}`);
           if (existing) {
             preservedOpenListEl = existing;
@@ -3383,51 +3788,39 @@ console.log("[Gem] recent-campaigns.js loaded");
         }
 
         container.innerHTML = "";
-        if (activeTabSlot) activeTabSlot.innerHTML = "";
         filtersContainer.innerHTML = "";
         mountLanguageFilterChips();
-
-        if (activeItem && activeTabSlot) {
-          appendActiveTabSection(activeTabSlot, activeItem, rowOpts(activeItem));
-        }
 
         function groupCountLabel(visible, total) {
           if (!filtersNarrowing || visible === total) return String(visible);
           return `${visible} of ${total}`;
         }
 
-        if (!openCampaigns.length) {
+        if (!showOpenSection) {
           lastAlreadyOpenFingerprint = null;
         }
 
-        if (openCampaigns.length) {
+        if (showOpenSection) {
           const openGroup = document.createElement("div");
           openGroup.className = "gem-recent-campaign-group gem-recent-campaign-group--open";
 
-          const openGroupHeader = document.createElement("div");
-          openGroupHeader.className = "gem-recent-campaign-group-header";
-
-          const openChip = document.createElement("span");
-          openChip.className = "gem-recent-campaign-open-chip";
-          openChip.textContent = `Already open (${groupCountLabel(openCampaigns.length, baseGroupTotals.open)})`;
-          openChip.title = "This campaign is already open in another browser tab.";
-          openGroupHeader.appendChild(openChip);
-          openGroup.appendChild(openGroupHeader);
+          openGroup.appendChild(
+            createOpenSectionHeader(openSectionVisibleCount, openSectionTotalCount, groupCountLabel)
+          );
 
           if (preservedOpenListEl) {
+            syncOpenSectionListFromSort(
+              preservedOpenListEl,
+              sortedOpenSectionEntries,
+              activeItem,
+              rowOpts
+            );
             openGroup.appendChild(preservedOpenListEl);
           } else {
             const openGroupList = document.createElement("div");
             openGroupList.id = OPEN_GROUP_LIST_ID;
             openGroupList.className = "gem-recent-campaign-group-list";
-            openCampaigns.forEach((entry) =>
-              openGroupList.appendChild(
-                buildRecentDisplayRow(entry, {
-                  ...buildRecentDisplayRowOpts(entry, rowOpts),
-                  showSwitchToTab: true
-                })
-              )
-            );
+            populateOpenGroupList(openGroupList, sortedOpenSectionEntries, activeItem, rowOpts);
             openGroup.appendChild(openGroupList);
             lastAlreadyOpenFingerprint = alreadyOpenFingerprint;
           }
@@ -3437,10 +3830,13 @@ console.log("[Gem] recent-campaigns.js loaded");
         if (pinnedCampaigns.length) {
           const pinnedGroup = document.createElement("div");
           pinnedGroup.className = "gem-recent-campaign-group gem-recent-campaign-group--pinned";
-          const pinnedHeader = document.createElement("div");
-          pinnedHeader.className = "gem-recent-campaign-group-header";
-          pinnedHeader.textContent = `Pinned favorites (${groupCountLabel(pinnedCampaigns.length, baseGroupTotals.pinned)})`;
-          pinnedGroup.appendChild(pinnedHeader);
+          pinnedGroup.appendChild(
+            createTitledSectionHeaderWithSort(
+              `Pinned favorites (${groupCountLabel(pinnedCampaigns.length, baseGroupTotals.pinned)})`,
+              "pinned",
+              pinnedCampaigns.length
+            )
+          );
           pinnedCampaigns.forEach((entry) =>
             pinnedGroup.appendChild(
               buildRecentDisplayRow(entry, buildRecentDisplayRowOpts(entry, rowOpts))
@@ -3452,13 +3848,16 @@ console.log("[Gem] recent-campaigns.js loaded");
         if (recentlyEditedCampaigns.length) {
           const editedGroup = document.createElement("div");
           editedGroup.className = "gem-recent-campaign-group gem-recent-campaign-group--other";
-          const editedHeader = document.createElement("div");
-          editedHeader.className = "gem-recent-campaign-group-header";
-          editedHeader.textContent = `Recently edited (${groupCountLabel(
-            recentlyEditedCampaigns.length,
-            baseGroupTotals.recentlyEdited
-          )})`;
-          editedGroup.appendChild(editedHeader);
+          editedGroup.appendChild(
+            createTitledSectionHeaderWithSort(
+              `Recently edited (${groupCountLabel(
+                recentlyEditedCampaigns.length,
+                baseGroupTotals.recentlyEdited
+              )})`,
+              "edited",
+              recentlyEditedCampaigns.length
+            )
+          );
           recentlyEditedCampaigns.forEach((entry) =>
             editedGroup.appendChild(
               buildRecentDisplayRow(entry, buildRecentDisplayRowOpts(entry, rowOpts))
@@ -3491,7 +3890,7 @@ console.log("[Gem] recent-campaigns.js loaded");
 
         syncPreviewAfterRender(
           activeItem,
-          openCampaigns,
+          openCampaignsForPreview,
           pinnedCampaigns,
           recentlyEditedCampaigns,
           listOtherForSection
@@ -3569,6 +3968,17 @@ console.log("[Gem] recent-campaigns.js loaded");
         renderRecentList();
       } else if (area === "local" && changes[RECENT_UI_STATE_KEY]) {
         loadUiState(() => renderRecentList());
+      } else if (
+        area === "sync" &&
+        (changes[SECTION_SORT_STORAGE_KEYS.open] ||
+          changes[SECTION_SORT_STORAGE_KEYS.pinned] ||
+          changes[SECTION_SORT_STORAGE_KEYS.edited])
+      ) {
+        loadSectionSortPreferences(() => {
+          stableOrderIds = null;
+          lastAlreadyOpenFingerprint = null;
+          renderRecentList();
+        });
       } else if (area === "local" && changes[PREFLIGHT_LANGUAGE_ALERTS_KEY]) {
         renderRecentList();
       }
@@ -3583,16 +3993,29 @@ console.log("[Gem] recent-campaigns.js loaded");
       const nextUrls = res.openCampaignUrls && typeof res.openCampaignUrls === "object" ? res.openCampaignUrls : {};
       const nextKeys = res.openCampaignKeys && typeof res.openCampaignKeys === "object" ? res.openCampaignKeys : {};
       const nextUnsaved = res.tabUnsaved && typeof res.tabUnsaved === "object" ? res.tabUnsaved : {};
+      const nextOrder = Array.isArray(res.orderedTabIds) ? res.orderedTabIds : [];
+      const orderUnchanged =
+        nextOrder.length === openTabOrderIds.length &&
+        nextOrder.every((id, idx) => openTabOrderIds[idx] === id);
       const unchanged =
         jsonStableStringKeyMap(openCampaignTabIds) === jsonStableStringKeyMap(nextById) &&
         jsonStableStringKeyMap(openCampaignUrlTabs) === jsonStableStringKeyMap(nextUrls) &&
         jsonStableStringKeyMap(openCampaignKeys) === jsonStableStringKeyMap(nextKeys) &&
-        jsonStableStringKeyMap(openCampaignTabUnsaved) === jsonStableStringKeyMap(nextUnsaved);
+        jsonStableStringKeyMap(openCampaignTabUnsaved) === jsonStableStringKeyMap(nextUnsaved) &&
+        orderUnchanged;
       if (unchanged) return;
       openCampaignTabIds = nextById;
       openCampaignUrlTabs = nextUrls;
       openCampaignKeys = nextKeys;
       openCampaignTabUnsaved = nextUnsaved;
+      openTabOrderIds = nextOrder;
+      if (
+        getSectionSortMode("open") === "tab" ||
+        getSectionSortMode("pinned") === "tab" ||
+        getSectionSortMode("edited") === "tab"
+      ) {
+        lastAlreadyOpenFingerprint = null;
+      }
       renderRecentList();
     });
   }
@@ -3683,6 +4106,7 @@ console.log("[Gem] recent-campaigns.js loaded");
 
   function initRecentCampaignsFeature() {
     loadUiState();
+    loadSectionSortPreferences();
     initDrawerPreviewFsIframeMessageListener();
     ensureRecentCampaignRowMenuListeners();
     scanForNav();

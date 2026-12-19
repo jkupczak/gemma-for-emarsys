@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "labelColumn": "Context",
+  "localeAliases": {
+    "ES": "es",
+    "FR": "fr"
+  },
+  "slots": [
+    {
+      "id": "subject",
+      "labelMatch": { "type": "includes", "text": "Subject line" },
+      "target": { "type": "email_basics", "field": "subject" },
+      "valueMode": "plain"
+    },
+    {
+      "id": "preheader",
+      "labelMatch": { "type": "includes", "text": "Preview Text" },
+      "target": { "type": "email_basics", "field": "preheader" },
+      "valueMode": "plain"
+    },
+    {
+      "id": "headline",
+      "labelMatch": { "type": "exact", "text": "Header" },
+      "target": {
+        "type": "block",
+        "field": "h1",
+        "blockSelector": { "blockId": "block-header-001" }
+      },
+      "valueMode": "plain"
+    },
+    {
+      "id": "body",
+      "labelMatch": { "type": "exact", "text": "Body" },
+      "target": {
+        "type": "block",
+        "field": "copy",
+        "blockSelector": { "blockId": "block-body-001" }
+      },
+      "valueMode": "plain"
+    },
+    {
+      "id": "cta",
+      "labelMatch": { "type": "includes", "text": "CTA max" },
+      "target": {
+        "type": "block",
+        "field": "article_CTAText",
+        "blockSelector": { "blockId": "block-body-001" }
+      },
+      "valueMode": "plain"
+    }
+  ]
+}

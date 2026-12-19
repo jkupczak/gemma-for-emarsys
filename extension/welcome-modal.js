@@ -4,6 +4,9 @@ const GEM_WELCOME_DISMISSED_VERSION_KEY = "welcomeModalDismissedVersion";
 
 /** @type {Record<string, string[]>} */
 const GEM_WELCOME_WHATS_NEW = {
+  "19.0.0": [
+    "Copy/Paste Blocks on the content block toolbar copies one block or a selection of blocks, then pastes them above or below another block in the language you are editing.",
+  ],
   "18.0.0": [
     "Gemma Snippets can use personalization tokens or custom ESL, with location-specific variants for subject, preview text, body, conditions, and ALT text.",
     "Keyword swap rules can be limited to specific locations; quick-insert respects variants for where you are editing.",
@@ -108,6 +111,11 @@ function buildWelcomeSections(mod, altPeek, detailsOverlayMod, panelShortcut) {
           title: "Gemma Magic Fill (beta)",
           keywords: "json placeholder magic fill locale",
           body: "Paste JSON whose keys match [[placeholders]] in your campaign, scan what will change, and apply values across languages when your JSON is structured by locale.",
+        },
+        {
+          title: "Copy/Paste Blocks",
+          keywords: "copy paste block toolbar duplicate multiple template language",
+          body: "Use the Copy/Paste Blocks icon on the content block toolbar to copy the current block, or choose Copy Multiple Blocks and click the blocks you want. Paste them above or below another block in the language you are editing. Paste is available when the email uses the same template as the copied blocks.",
         },
         {
           title: "Rich Paste",

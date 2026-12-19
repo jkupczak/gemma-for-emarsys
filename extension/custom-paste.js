@@ -9,7 +9,9 @@
     allowStrikethrough: true,
     allowUnderline: true,
     allowSuperscript: true,
-    allowAnchor: true
+    allowAnchor: true,
+    convertMarkdown: true,
+    convertTextUrls: true,
   }, (window.GEM_CUSTOM_PASTE_CONFIG || {}));
 
   // Receive live config updates from the content-script loader (cross-world safe).
@@ -235,6 +237,39 @@
     return false;
   }
 
+  /** Default / non-italic inline values (e.g. Sheets export `font-style:normal`). */
+  function fontStyleDeclIsNonItalic(raw) {
+    const v = String(raw || "").trim().toLowerCase();
+    if (!v) return false;
+    if (v === "normal" || v === "initial" || v === "unset" || v === "revert") return true;
+    if (v === "italic" || v === "oblique") return false;
+    return false;
+  }
+
+  /** Drop pasted inline defaults so they are not re-serialized on <span>. */
+  function shouldOmitSanitizedStyleProp(prop, value) {
+    if (prop === "font-weight") return fontWeightDeclIsNonBold(value);
+    if (prop === "font-style") return fontStyleDeclIsNonItalic(value);
+    return false;
+  }
+
+  function unwrapAttributelessSpans(root) {
+    if (!root || !root.querySelectorAll) return;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const spans = root.querySelectorAll("span:not([e-token])");
+      const list = Array.from(spans);
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const span = list[i];
+        if (!span.parentNode) continue;
+        if (span.attributes.length !== 0) continue;
+        unwrapElement(span);
+        changed = true;
+      }
+    }
+  }
+
   function stripFontWeightFromStyle(node) {
     const style = node.getAttribute("style");
     if (!style) return false;
@@ -294,6 +329,370 @@
     });
   }
 
+  /** Bare link paste labels (Emarsys locales): e.g. `(hyperlink: https://…)`. Longest first for alternation. */
+  const MD_LINK_KEYWORDS = [
+    'collegamento ipertestuale',
+    'lien hypertexte',
+    'hiperligação',
+    'hiperłącze',
+    'hipervínculo',
+    'hyperlänk',
+    'hyperlink',
+    'hiperlink',
+    'collegamento',
+  ];
+
+  function escapeRegExpForMdLink(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function mdLinkKeywordToRegexSource(keyword) {
+    return String(keyword)
+      .trim()
+      .split(/\s+/)
+      .map(escapeRegExpForMdLink)
+      .join('\\s+');
+  }
+
+  const MD_LINK_KEYWORD_PATTERN = `(?:${MD_LINK_KEYWORDS.map(mdLinkKeywordToRegexSource).join('|')})`;
+  const MD_LINK_PREFIX_RE = new RegExp(`^${MD_LINK_KEYWORD_PATTERN}:\\s*`, 'iu');
+  const MD_BARE_LINK_IN_TEXT_RE = new RegExp(`\\(${MD_LINK_KEYWORD_PATTERN}:`, 'iu');
+  const MD_BARE_LINK_FULL_RE = new RegExp(`^\\(${MD_LINK_KEYWORD_PATTERN}:\\s*[^)]+\\)$`, 'iu');
+  const MD_BARE_LINK_CAPTURE_RE = new RegExp(
+    `^\\(${MD_LINK_KEYWORD_PATTERN}:\\s*([^)]+)\\)$`,
+    'iu'
+  );
+  const MD_BARE_LINK_SCAN_TOKENS = MD_LINK_KEYWORDS.map((keyword) => `(${keyword}:`);
+  const MD_HINT_RE = new RegExp(`(\\*\\*|~~|\\[|\\(${MD_LINK_KEYWORD_PATTERN}:)`, 'iu');
+
+  function escapeHtmlForPlainPaste(text) {
+    return String(text ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  /** Plain clipboard → minimal HTML (\n\n → <br><br>, single \n → <br>). */
+  function buildPasteHtmlFromPlainText(plain) {
+    const normalized = String(plain ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!normalized.trim()) return '';
+    const blocks = normalized.split(/\n\n+/);
+    return blocks
+      .map((block) => escapeHtmlForPlainPaste(block).replace(/\n/g, '<br>'))
+      .join('<br><br>');
+  }
+
+  function normalizePasteLinkHref(raw) {
+    let href = String(raw || '').trim();
+    if (MD_LINK_PREFIX_RE.test(href)) {
+      href = href.replace(MD_LINK_PREFIX_RE, '').trim();
+    }
+    if (!href) return '';
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
+      href = 'https://' + href.replace(/^\/+/, '');
+    }
+    return href;
+  }
+
+  function normalizeMarkdownLinkProbe(dest) {
+    let probe = String(dest || '').trim();
+    if (MD_BARE_LINK_FULL_RE.test(probe)) {
+      const m = probe.match(MD_BARE_LINK_CAPTURE_RE);
+      if (m) probe = m[1].trim();
+    }
+    if (MD_LINK_PREFIX_RE.test(probe)) {
+      probe = probe.replace(MD_LINK_PREFIX_RE, '').trim();
+    }
+    return probe;
+  }
+
+  function isPlausibleMarkdownLinkTarget(dest) {
+    const raw = String(dest || '').trim();
+    if (!raw) return false;
+    const probe = normalizeMarkdownLinkProbe(raw);
+    if (!probe) return false;
+    if (/^[\{%]/.test(probe)) return false;
+    if (/^https?:\/\//i.test(probe)) return true;
+    if (/^mailto:/i.test(probe)) return true;
+    if (/^www\./i.test(probe)) return true;
+    if (/^[\w.-]+\.[a-zA-Z]{2,}([/?#]|$)/.test(probe)) return true;
+    return false;
+  }
+
+  function textNodeMayContainMarkdown(text) {
+    const s = String(text || '');
+    if (!s) return false;
+    try {
+      if (MD_HINT_RE.test(s)) return true;
+    } catch (_) {}
+    return MD_HINT_RE.test(s);
+  }
+
+  function shouldSkipMarkdownTextNode(textNode) {
+    const parent = textNode.parentElement;
+    if (!parent) return true;
+    try {
+      if (parent.closest('script, style, template, noscript')) return true;
+      if (parent.closest('span[e-token]')) return true;
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  function isTextNodeInsideAnchor(textNode) {
+    try {
+      return !!(textNode.parentElement && textNode.parentElement.closest('a'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const TEXT_URL_HINT_RE = /(?:https?:\/\/|www\.|[\w.-]+\.[a-zA-Z]{2,})/i;
+
+  function trimTrailingUrlPunctuation(url) {
+    let t = String(url || "");
+    while (t.length > 0 && /[.,;:!?)}\]'"]$/.test(t)) {
+      t = t.slice(0, -1);
+    }
+    return t;
+  }
+
+  function tryMatchTextUrlAt(text, start) {
+    const prev = start > 0 ? text[start - 1] : "";
+    if (prev === "@" || prev === "/" || prev === ":") return null;
+
+    const slice = text.slice(start);
+    if (!slice) return null;
+
+    const patterns = [
+      /^https?:\/\/[^\s<>"']+/i,
+      /^www\.[^\s<>"']+/i,
+      /^[\w][\w.-]*\.[a-zA-Z]{2,}[^\s<>"']*/,
+    ];
+
+    for (const re of patterns) {
+      const m = slice.match(re);
+      if (!m) continue;
+      const trimmed = trimTrailingUrlPunctuation(m[0]);
+      if (!trimmed || trimmed.length < 4) continue;
+      if (!isPlausibleMarkdownLinkTarget(trimmed)) continue;
+      const href = normalizePasteLinkHref(trimmed);
+      if (!href) continue;
+      return {
+        length: trimmed.length,
+        href,
+        label: trimmed,
+      };
+    }
+    return null;
+  }
+
+  function findNextTextUrlStart(text, from) {
+    if (from >= text.length) return text.length;
+    let best = text.length;
+    const low = text.toLowerCase();
+    for (const token of ["http://", "https://", "www."]) {
+      const idx = low.indexOf(token, from);
+      if (idx !== -1 && idx < best) best = idx;
+    }
+    const tail = text.slice(from);
+    const dm = tail.search(/(?<![\w/@])[\w][\w.-]*\.[a-zA-Z]{2,}/);
+    if (dm !== -1) {
+      const idx = from + dm;
+      if (idx < best) best = idx;
+    }
+    return best;
+  }
+
+  function buildTextUrlFragment(text, doc, insideAnchor) {
+    const frag = doc.createDocumentFragment();
+    const s = String(text ?? "");
+    if (!s || insideAnchor) {
+      frag.appendChild(doc.createTextNode(s));
+      return frag;
+    }
+    if (!TEXT_URL_HINT_RE.test(s)) {
+      frag.appendChild(doc.createTextNode(s));
+      return frag;
+    }
+
+    let i = 0;
+    while (i < s.length) {
+      const hit = tryMatchTextUrlAt(s, i);
+      if (hit) {
+        const a = doc.createElement("a");
+        a.setAttribute("href", hit.href);
+        a.appendChild(doc.createTextNode(hit.label));
+        frag.appendChild(a);
+        i += hit.length;
+        continue;
+      }
+
+      const next = findNextTextUrlStart(s, i + 1);
+      if (next >= s.length) {
+        frag.appendChild(doc.createTextNode(s.slice(i)));
+        break;
+      }
+      frag.appendChild(doc.createTextNode(s.slice(i, next)));
+      i = next;
+    }
+
+    return frag;
+  }
+
+  function textNodeMayContainTextUrl(text) {
+    return TEXT_URL_HINT_RE.test(String(text || ""));
+  }
+
+  function applyTextUrlsInTextNodes(root) {
+    if (!root) return;
+    const doc = root.ownerDocument || document;
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+    for (let ni = textNodes.length - 1; ni >= 0; ni -= 1) {
+      const textNode = textNodes[ni];
+      if (!textNode.parentNode || shouldSkipMarkdownTextNode(textNode)) continue;
+      if (isTextNodeInsideAnchor(textNode)) continue;
+      const value = textNode.textContent || "";
+      if (!textNodeMayContainTextUrl(value)) continue;
+
+      const replacement = buildTextUrlFragment(value, doc, false);
+      if (fragmentEqualsSingleUnchangedText(replacement, value)) continue;
+      textNode.parentNode.replaceChild(replacement, textNode);
+    }
+  }
+
+  function tryMatchMarkdownLink(text, start) {
+    if (text[start] === '[') {
+      const slice = text.slice(start);
+      const m = slice.match(/^\[([^\]]+)\]\(([^)]+)\)/);
+      if (!m || !isPlausibleMarkdownLinkTarget(m[2])) return null;
+      return {
+        length: m[0].length,
+        label: m[1],
+        href: normalizePasteLinkHref(m[2]),
+      };
+    }
+    const bare = text.slice(start).match(MD_BARE_LINK_CAPTURE_RE);
+    if (!bare || !isPlausibleMarkdownLinkTarget(bare[0])) return null;
+    const href = normalizePasteLinkHref(bare[1]);
+    if (!href) return null;
+    return {
+      length: bare[0].length,
+      label: normalizeMarkdownLinkProbe(bare[1].trim()) || bare[1].trim(),
+      href,
+    };
+  }
+
+
+  function buildMarkdownFragment(text, doc, opts) {
+    const frag = doc.createDocumentFragment();
+  const s = String(text ?? '');
+    if (!s) return frag;
+    if (!textNodeMayContainMarkdown(s)) {
+      frag.appendChild(doc.createTextNode(s));
+      return frag;
+    }
+
+    let i = 0;
+    while (i < s.length) {
+      if (opts.allowLink && !opts.insideAnchor) {
+        const link = tryMatchMarkdownLink(s, i);
+        if (link) {
+          const a = doc.createElement('a');
+          a.setAttribute('href', link.href);
+          const labelFrag = buildMarkdownFragment(link.label, doc, Object.assign({}, opts, { insideAnchor: true }));
+          while (labelFrag.firstChild) a.appendChild(labelFrag.firstChild);
+          if (!a.childNodes.length) a.appendChild(doc.createTextNode(link.label));
+          frag.appendChild(a);
+          i += link.length;
+          continue;
+        }
+      }
+
+      if (opts.allowBold && s.startsWith('**', i)) {
+        const m = s.slice(i).match(/^\*\*([^*]+)\*\*/);
+        if (m) {
+          const el = doc.createElement('strong');
+          const inner = buildMarkdownFragment(m[1], doc, opts);
+          while (inner.firstChild) el.appendChild(inner.firstChild);
+          frag.appendChild(el);
+          i += m[0].length;
+          continue;
+        }
+      }
+
+      if (opts.allowStrike && s.startsWith('~~', i)) {
+        const m = s.slice(i).match(/^~~([^~]+)~~/);
+        if (m) {
+          const el = doc.createElement('strike');
+          const inner = buildMarkdownFragment(m[1], doc, opts);
+          while (inner.firstChild) el.appendChild(inner.firstChild);
+          frag.appendChild(el);
+          i += m[0].length;
+          continue;
+        }
+      }
+
+      const nextSpecial = (() => {
+        let idx = s.length;
+        const candidates = ['**', '~~', '[', ...MD_BARE_LINK_SCAN_TOKENS];
+        for (const token of candidates) {
+          const at = s.indexOf(token, i + 1);
+          if (at !== -1 && at < idx) idx = at;
+        }
+        return idx;
+      })();
+
+      frag.appendChild(doc.createTextNode(s.slice(i, nextSpecial)));
+      i = nextSpecial;
+    }
+
+    return frag;
+  }
+
+  function fragmentEqualsSingleUnchangedText(frag, original) {
+    if (frag.childNodes.length !== 1) return false;
+    const only = frag.firstChild;
+    return only.nodeType === Node.TEXT_NODE && only.textContent === original;
+  }
+
+  function applyMarkdownInTextNodes(root, mdOpts) {
+    if (!root || !mdOpts) return;
+    const doc = root.ownerDocument || document;
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+    for (let ni = textNodes.length - 1; ni >= 0; ni -= 1) {
+      const textNode = textNodes[ni];
+      if (!textNode.parentNode || shouldSkipMarkdownTextNode(textNode)) continue;
+      const value = textNode.textContent || '';
+      if (!textNodeMayContainMarkdown(value)) continue;
+
+      const nodeOpts = {
+        allowBold: !!mdOpts.allowBold,
+        allowStrike: !!mdOpts.allowStrike,
+        allowLink: !!mdOpts.allowLink && !isTextNodeInsideAnchor(textNode),
+        insideAnchor: isTextNodeInsideAnchor(textNode),
+      };
+
+      const hasAny =
+        (nodeOpts.allowBold && value.includes('**')) ||
+        (nodeOpts.allowStrike && value.includes('~~')) ||
+        (nodeOpts.allowLink && (value.includes('[') || MD_BARE_LINK_IN_TEXT_RE.test(value)));
+
+      if (!hasAny) continue;
+
+      const replacement = buildMarkdownFragment(value, doc, nodeOpts);
+      if (fragmentEqualsSingleUnchangedText(replacement, value)) continue;
+      textNode.parentNode.replaceChild(replacement, textNode);
+    }
+  }
+
   function sanitizeHTML(html, options) {
     const opts = options || {};
     const allowAnchor =
@@ -319,7 +718,19 @@
     } catch (_) {}
 
     normalizeFakeBoldWrappers(container);
-  
+
+    if (config.convertMarkdown && opts.applyMarkdown !== false) {
+      applyMarkdownInTextNodes(container, {
+        allowBold: !!config.allowBold,
+        allowStrike: !!config.allowStrikethrough,
+        allowLink: !!allowAnchor,
+      });
+    }
+
+    if (config.convertTextUrls && allowAnchor && opts.applyTextUrls !== false) {
+      applyTextUrlsInTextNodes(container);
+    }
+
     const allowedTags = new Set(["SPAN", "BR"]); // always allow SPAN/BR (tokens + line breaks)
     if (config.allowBold) {
       allowedTags.add("B"); allowedTags.add("STRONG");
@@ -448,6 +859,7 @@
             );
             if (match) {
               let value = match[1].trim();
+              if (shouldOmitSanitizedStyleProp(prop, value)) return;
               if (prop === "text-decoration") {
                 // Only keep underline/line-through based on settings
                 const parts = value.split(/\s+/).filter(Boolean);
@@ -471,18 +883,10 @@
           }
         }
       }
-      
-  
-      // 🔥 Remove empty spans (but NEVER remove e-token spans)
-      if (
-        tag === "SPAN" &&
-        !node.hasAttribute("e-token") &&
-        !node.getAttribute("style") &&
-        !node.textContent.trim()
-      ) {
-        node.remove();
-      }
     });
+
+    // Unwrap <span> with no attributes left (e.g. after dropping font-style:normal).
+    unwrapAttributelessSpans(container);
   
     return container.innerHTML;
   }
@@ -504,6 +908,7 @@
     console.log("[Gem][CustomPaste] Patching live editor:", ed.id);
 
     let savedRange = null;
+    let bypassRichPasteUntil = 0;
 
     function saveCaret() {
       try {
@@ -512,6 +917,16 @@
         const range = sel.getRangeAt(0);
         if (isUsablePasteRange(range, body)) savedRange = range.cloneRange();
       } catch (_) {}
+    }
+
+    function onKeyDownForPaste(event) {
+      try {
+        const mod = event.metaKey || event.ctrlKey;
+        if (mod && event.shiftKey && !event.altKey && (event.key === 'v' || event.key === 'V' || event.code === 'KeyV')) {
+          bypassRichPasteUntil = Date.now() + 3000;
+        }
+      } catch (_) {}
+      saveCaret();
     }
 
     function removePasteBins() {
@@ -547,8 +962,19 @@
     function handlePaste(event) {
       // If disabled, let Emarsys handle paste normally.
       if (!config.enabled) return;
-      let html = event.clipboardData?.getData("text/html");
+      if (Date.now() < bypassRichPasteUntil) return;
+
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+
+      let html = clipboard.getData("text/html");
+      const plain = clipboard.getData("text/plain");
+
+      if (!html && plain && (config.convertMarkdown || config.convertTextUrls)) {
+        html = buildPasteHtmlFromPlainText(plain);
+      }
       if (!html) return;
+
       html = trimClipboardContentEdges(html);
 
       // Capture selection before we cancel native paste (browser may collapse it afterward).
@@ -581,7 +1007,7 @@
 
     // Document-level capture so the caret is saved on Ctrl/Cmd+V keydown before TinyMCE's
     // paste plugin moves the selection into its paste bin.
-    doc.addEventListener("keydown", saveCaret, true);
+    doc.addEventListener("keydown", onKeyDownForPaste, true);
     doc.addEventListener("keyup", saveCaret, true);
     doc.addEventListener("mouseup", saveCaret, true);
     body.addEventListener("focus", saveCaret);
@@ -589,7 +1015,7 @@
 
     activePatches.set(ed.id, {
       destroy() {
-        doc.removeEventListener("keydown", saveCaret, true);
+        doc.removeEventListener("keydown", onKeyDownForPaste, true);
         doc.removeEventListener("keyup", saveCaret, true);
         doc.removeEventListener("mouseup", saveCaret, true);
         body.removeEventListener("focus", saveCaret);

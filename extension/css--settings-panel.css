@@ -126,6 +126,67 @@ p:has(+ [data-gem-paste-allow-disabled]) { margin-bottom: 0 !important; }
   cursor: pointer;
 }
 
+.gem-setting-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.gem-setting-switch-label > label {
+  cursor: pointer;
+}
+
+.gem-settings-markdown-help-btn {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--token-box-default-border);
+  border-radius: 50%;
+  background: var(--token-background-faint);
+  color: var(--token-font-default);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
+.gem-settings-markdown-help-btn:hover {
+  border-color: var(--token-blue-700);
+  color: var(--token-blue-700);
+}
+
+.gem-settings-markdown-help-btn[aria-expanded="true"] {
+  border-color: var(--token-blue-700);
+  color: var(--token-blue-700);
+  background: var(--token-box-default-background);
+}
+
+.gem-settings-floating-tip {
+  position: fixed;
+  z-index: 10050;
+  max-width: min(340px, calc(100vw - 24px));
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--token-font-default);
+  background: var(--token-box-default-background);
+  border: 1px solid var(--token-box-default-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.gem-settings-floating-tip--visible {
+  opacity: 1;
+}
+
 .gem-setting input[type="checkbox"] {
   width: 18px;
   height: 18px;

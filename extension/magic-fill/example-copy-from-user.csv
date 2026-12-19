@@ -1,0 +1,26 @@
+Context	SP	PT	PO	SW
+"DAY 0 EMAIL
+Subject line aim for 50 char"	Ahorra un 60 % en Babbel 👋 La aventura empieza aquí...	Economize 60% na Babbel 👋 Sua aventura começa aqui...	Oszczędź 60% na Babbel 👋 Twoja przygoda zaczyna się tutaj...	Spara 60 % på 12 månader med Babbel 👋 Äventyret börjar här …
+Preview Text recommended 200 char	Prepárate para vivir una experiencia lingüística inolvidable.	Clique para desbloquear um mundo de aprendizado de idiomas.	Kliknij i odblokuj świat nauki języków.	Tryck för att få tillgång till en hel språkvärld.
+Image / Banner Copy				
+Image Alt Text				
+Header	Te damos la bienvenida a Babbel 	Boas-vindas à Babbel 	Witamy w Babbel! 	Välkommen till Babbel 
+Body	"¡Hola, {{ contact.5751 }}!
+
+¿Sabías que 10 minutos al día es todo lo que necesitas para empezar a hablar {{ rds.rds_babbel.personalization_locale_learn_language(contact.5753, contact.5758)[0].learnlang_ALL|raw }}? Hay muchas opciones más allá de las lecciones, también encontrarás una guía de gramática, práctica de conversación y mucho más.
+
+Para ayudarte a dar el primer paso, ahora puedes ahorrar un 60 % en la suscripción de 12 meses. Empieza hoy y haz realidad tu sueño de aprender {{ rds.rds_babbel.personalization_price(contact.5767)[0].Complete_VP_Xmonth60_monthly|raw }}."	"Obrigada por se juntar a nós, {{ contact.5751 }}!
+
+Você só precisa de 10 minutos de estudo por dia para começar a falar {{ rds.rds_babbel.personalization_locale_learn_language(contact.5753, contact.5758)[0].learnlang_ALL|raw }}. Temos muitas opções além das nossas lições curtas. Descubra nossas dicas gramaticais, treino de conversação e muito mais.
+
+Dê o primeiro passo e economize 60% nos seus primeiros 12 meses. Não perca esta chance de tornar seu sonho de falar {{ rds.rds_babbel.personalization_locale_learn_language(contact.5753, contact.5758)[0].learnlang_ALL|raw }} em realidade."	"Dziękujemy, że z nami jesteś, {{ contact.5751 }}!
+
+Jedyne 10 minut dziennie - tyle potrzebujesz, by wkrótce zacząć mówić po {{ rds.rds_babbel.personalization_locale_learn_language_pl(contact.5758, contact.5753)[0].learnlang_locative_po }} prawie jak native. Nasze krótkie, przystępne lekcje to nie wszystko! Zgłębiaj język ze skryptami rozmów, ciekawymi artykułami i nie tylko - znajdziesz tu o wiele więcej!
+
+Chcemy ułatwić Ci start, dlatego teraz oszczędzisz 60% przez pierwsze 12 miesięcy nauki. Nie zwlekaj, dołącz dziś i zamień marzenia o nauce {{ rds.rds_babbel.personalization_locale_learn_language_pl(contact.5758, contact.5753)[0].learnlang_genitive }} w rzecywistość!"	"¡Hola, {{ contact.5751 }}!
+
+Så lite som 10 minuter om dagen är allt som krävs för att börja prata {{ rds.rds_babbel.personalization_locale_learn_language(contact.5753, contact.5758)[0].learnlang_ALL|raw }} som lokalbefolkningen. Det finns gott om innehåll, utöver våra korta och fokuserade lektioner, som kan hålla dig sysselsatt.
+
+För att ge dig en kickstart har du chansen att spara upp till 60 % på dina första 12 månader. Så kasta dig in med huvudet före och förverkliga drömmen om att lära dig {{ rds.rds_babbel.personalization_locale_learn_language(contact.5753, contact.5758)[0].learnlang_ALL|raw }} i dag."
+"
+CTA max 25 char"	Ahorra un 60 %	Economize 60%	Oszczędź 60%	Spara 60 %

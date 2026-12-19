@@ -49,6 +49,7 @@ function initializeContentBlockToolbar() {
 
   // Inject extra toolbar actions when the toolbar appears
   setupToolbarInjectionObserver();
+  setupBlockCopyMenu();
 
   // Handle double-clicks on editable images in preview iframe
   setupEditableImageDoubleClickHandler();
@@ -124,6 +125,7 @@ function applyToolbarSettingsAsClasses() {
 
 const GEM_TOOLBAR_SELECTOR = '.toolbar.e-contentblocks-toolbar';
 const GEM_TOOLBAR_ACTIONS_SELECTOR = '.toolbar.e-contentblocks-toolbar .e-contentblocks-toolbar__actions';
+const GEM_TOOLBAR_ICONS_CLASS = 'gem-contentblocks-toolbar__icons';
 const GEM_REORDER_BTN_SELECTOR = '[e-button-id="reorder-block"] > .e-btn';
 const GEM_TARGET_IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe';
 
@@ -225,8 +227,10 @@ function gemInjectToolbarButtonsIfPresent() {
   if (!toolbar) return;
   const convertResult = injectConvertButtonIntoToolbar(toolbar);
   const swapResult = injectTextSwapButtonIntoToolbar(toolbar);
+  const copyResult = injectCopyBlocksButtonIntoToolbar(toolbar);
   gemLogToolbarInjection(toolbar, 'convert', convertResult);
   gemLogToolbarInjection(toolbar, 'swap', swapResult);
+  gemLogToolbarInjection(toolbar, 'copy', copyResult);
 }
 
 function gemMutationsMayAffectBlockToolbar(mutations) {
@@ -273,7 +277,7 @@ function gemLogToolbarInjection(toolbarEl, which, result) {
   if (state[which] === sig) return;
   state[which] = sig;
 
-  const label = which === 'convert' ? 'Convert ESL → Tokens' : 'Swap Keywords';
+  const label = which === 'convert' ? 'Convert ESL → Tokens' : which === 'copy' ? 'Copy blocks' : 'Swap Keywords';
   const ctx = {
     status: safeResult.status,
     reason: safeResult.reason || '',
@@ -323,6 +327,39 @@ function setupToolbarInjectionObserver() {
   gemInjectToolbarButtonsIfPresent();
 }
 
+function ensureGemToolbarIcons(toolbarEl) {
+  if (!toolbarEl) return null;
+  let strip = toolbarEl.querySelector(':scope > .' + GEM_TOOLBAR_ICONS_CLASS);
+  if (strip) return strip;
+  const title = toolbarEl.querySelector(':scope > .e-contentblocks-toolbar__title');
+  const actions = toolbarEl.querySelector(':scope > .e-contentblocks-toolbar__actions');
+  strip = document.createElement('div');
+  strip.className = GEM_TOOLBAR_ICONS_CLASS;
+  if (title) title.insertAdjacentElement('afterend', strip);
+  else if (actions) toolbarEl.insertBefore(strip, actions);
+  else toolbarEl.appendChild(strip);
+  return strip;
+}
+
+function placeGemToolbarIcon(toolbarEl, tooltip) {
+  const strip = ensureGemToolbarIcons(toolbarEl);
+  if (!strip || !tooltip) return;
+  const order = [GEM_CONVERT_BTN_ID, GEM_TEXT_SWAP_BTN_ID, GEM_COPY_BLOCKS_BTN_ID];
+  const rank = order.indexOf(tooltip.getAttribute('e-button-id') || '');
+  const others = Array.from(strip.children).filter((child) => child !== tooltip);
+  let before = null;
+  others.forEach((child) => {
+    if (before) return;
+    const childRank = order.indexOf(child.getAttribute('e-button-id') || '');
+    if (childRank > rank) before = child;
+  });
+  if (before) {
+    if (tooltip.nextElementSibling !== before) strip.insertBefore(tooltip, before);
+    return;
+  }
+  if (tooltip.parentElement !== strip || strip.lastElementChild !== tooltip) strip.appendChild(tooltip);
+}
+
 function injectConvertButtonIntoToolbar(toolbarEl) {
   const actions = toolbarEl.querySelector(GEM_TOOLBAR_ACTIONS_SELECTOR);
   if (!actions) return { status: 'skipped', reason: 'no-actions-container' };
@@ -335,7 +372,7 @@ function injectConvertButtonIntoToolbar(toolbarEl) {
   const blockPosition = reorderBtn.getAttribute('blockposition') || '';
 
   // Avoid duplicates per toolbar instance
-  const existingBtn = actions.querySelector(`[block-toolbar-button="${GEM_CONVERT_BTN_ID}"]`);
+  const existingBtn = toolbarEl.querySelector(`[block-toolbar-button="${GEM_CONVERT_BTN_ID}"]`);
   if (existingBtn) {
     if (eBlockId) existingBtn.setAttribute('e-block-id', eBlockId);
     else existingBtn.removeAttribute('e-block-id');
@@ -343,6 +380,8 @@ function injectConvertButtonIntoToolbar(toolbarEl) {
     else existingBtn.removeAttribute('blocktemplatename');
     if (blockPosition) existingBtn.setAttribute('blockposition', blockPosition);
     else existingBtn.removeAttribute('blockposition');
+    const existingTip = existingBtn.closest && existingBtn.closest('e-tooltip');
+    if (existingTip) placeGemToolbarIcon(toolbarEl, existingTip);
     return {
       status: 'skipped',
       reason: 'already-present',
@@ -397,15 +436,9 @@ function injectConvertButtonIntoToolbar(toolbarEl) {
   });
 
   tooltip.appendChild(btn);
-  // Insert as the second child (index 1). If there is no second child, append.
-  const secondChild = actions.children && actions.children.length > 1 ? actions.children[1] : null;
-  if (secondChild) {
-    actions.insertBefore(tooltip, secondChild);
-  } else {
-    actions.appendChild(tooltip);
-  }
+  placeGemToolbarIcon(toolbarEl, tooltip);
 
-  const inserted = !!actions.querySelector(`[block-toolbar-button="${GEM_CONVERT_BTN_ID}"]`);
+  const inserted = !!toolbarEl.querySelector(`[block-toolbar-button="${GEM_CONVERT_BTN_ID}"]`);
   return {
     status: inserted ? 'added' : 'skipped',
     reason: inserted ? '' : 'insert-failed',
@@ -447,7 +480,7 @@ function injectTextSwapButtonIntoToolbar(toolbarEl) {
   }
 
   // Avoid duplicates per toolbar instance
-  const existingBtn = actions.querySelector(`[block-toolbar-button="${GEM_TEXT_SWAP_BTN_ID}"]`);
+  const existingBtn = toolbarEl.querySelector(`[block-toolbar-button="${GEM_TEXT_SWAP_BTN_ID}"]`);
   if (existingBtn) {
     if (eBlockId) existingBtn.setAttribute('e-block-id', eBlockId);
     else existingBtn.removeAttribute('e-block-id');
@@ -455,6 +488,8 @@ function injectTextSwapButtonIntoToolbar(toolbarEl) {
     else existingBtn.removeAttribute('blocktemplatename');
     if (blockPosition) existingBtn.setAttribute('blockposition', blockPosition);
     else existingBtn.removeAttribute('blockposition');
+    const existingTip = existingBtn.closest && existingBtn.closest('e-tooltip');
+    if (existingTip) placeGemToolbarIcon(toolbarEl, existingTip);
     console.debug(`[Gem][SwapDebug] toolbar#${tid}: already-present, attrs updated`);
     return {
       status: 'skipped',
@@ -535,39 +570,923 @@ function injectTextSwapButtonIntoToolbar(toolbarEl) {
   tooltip.appendChild(btn);
 
   console.debug(`[Gem][SwapDebug] toolbar#${tid}: ✓ all checks passed — inserting button for blockId="${eBlockId}"`);
+  placeGemToolbarIcon(toolbarEl, tooltip);
 
-  // Insert right after the token converter icon (if present). Otherwise, fall back to being after the first icon.
-  const convertBtn = actions.querySelector(`[block-toolbar-button="${GEM_CONVERT_BTN_ID}"]`);
-  const convertTooltip = convertBtn && convertBtn.closest && convertBtn.closest('e-tooltip');
-  if (convertTooltip && convertTooltip.parentElement === actions) {
-    convertTooltip.insertAdjacentElement('afterend', tooltip);
-    const inserted = !!actions.querySelector(`[block-toolbar-button="${GEM_TEXT_SWAP_BTN_ID}"]`);
-    console.debug(`[Gem][SwapDebug] toolbar#${tid}: inserted=${inserted} (after convertBtn)`);
-    return {
-      status: inserted ? 'added' : 'skipped',
-      reason: inserted ? '' : 'insert-failed',
-      blockId: eBlockId,
-      blockTemplateName,
-      blockPosition
-    };
-  }
-
-  // Fallback: try to be the third child (index 2). If there isn't one, append.
-  const thirdChild = actions.children && actions.children.length > 2 ? actions.children[2] : null;
-  if (thirdChild) {
-    actions.insertBefore(tooltip, thirdChild);
-  } else {
-    actions.appendChild(tooltip);
-  }
-
-  const inserted = !!actions.querySelector(`[block-toolbar-button="${GEM_TEXT_SWAP_BTN_ID}"]`);
-  console.debug(`[Gem][SwapDebug] toolbar#${tid}: inserted=${inserted} (fallback position)`);
+  const inserted = !!toolbarEl.querySelector(`[block-toolbar-button="${GEM_TEXT_SWAP_BTN_ID}"]`);
+  console.debug(`[Gem][SwapDebug] toolbar#${tid}: inserted=${inserted}`);
   return {
     status: inserted ? 'added' : 'skipped',
     reason: inserted ? '' : 'insert-failed',
     blockId: eBlockId,
     blockTemplateName,
     blockPosition
+  };
+}
+
+const GEM_COPY_BLOCKS_BTN_ID = 'gem-copy-blocks';
+const GEM_COPY_BLOCKS_BTN_CLASS = 'gemCopyBlocks';
+const GEM_COPY_ICON_GLYPH = '&#xF069;';
+const GEM_BLOCK_COPY_STORAGE_KEY = 'gemBlockCopy';
+let gemCopyMenu = null;
+let gemBlockCopyMode = null;
+
+function gemCopyToast(message, type) {
+  if (!message || typeof window.gemShowToast !== 'function') return;
+  window.gemShowToast(message, { type: type || 'success', duration: type === 'error' ? 4500 : 2500 });
+}
+
+function previewIframeDocuments() {
+  const seen = new Set();
+  const docs = [];
+  const selectors = [
+    'iframe.e-contentblocks-preview__iframe-desktop',
+    'iframe.e-contentblocks-preview__iframe',
+  ];
+  selectors.forEach((selector) => {
+    document.querySelectorAll(selector).forEach((iframe) => {
+      if (seen.has(iframe)) return;
+      seen.add(iframe);
+      let doc = null;
+      try {
+        doc = iframe.contentDocument || iframe.contentWindow?.document || null;
+      } catch (_) {
+        doc = null;
+      }
+      if (doc && doc.body) docs.push(doc);
+    });
+  });
+  return docs;
+}
+
+function outermostPreviewBlocks(doc) {
+  return Array.from(doc.querySelectorAll('[e-block][e-block-id]')).filter((el) => {
+    const parent = el.parentElement;
+    return !(parent && parent.closest && parent.closest('[e-block]'));
+  });
+}
+
+function ensureBlockCopyMenuStyles() {
+  if (document.getElementById('gem-block-copy-menu-style')) return;
+  const style = document.createElement('style');
+  style.id = 'gem-block-copy-menu-style';
+  style.textContent = [
+    '.gem-block-copy-menu{position:fixed;z-index:2147483647;min-width:196px;padding:4px;display:flex;flex-direction:column;',
+    'border:1px solid var(--token-box-default-border,rgba(0,0,0,.16));border-radius:8px;',
+    'background:var(--token-box-default-background,#fff);box-shadow:0 8px 20px rgba(0,0,0,.16);}',
+    '.gem-block-copy-menu button{border:0;background:transparent;text-align:left;font:13px/1.3 inherit;',
+    'padding:8px 10px;border-radius:6px;cursor:pointer;color:var(--token-font-default,#1f2937);}',
+    '.gem-block-copy-menu button:hover{background:var(--token-background-strong,rgba(0,0,0,.06));}',
+    '.gem-block-copy-chrome{position:fixed;z-index:2147483002;display:flex;gap:8px;}',
+    '.gem-block-copy-chrome .e-btn.e-btn-primary,.gem-block-copy-chrome .e-btn.cancel-btn{font-size:18px;height:48px;min-height:48px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;}',
+    '.gem-block-copy-chrome .e-btn-primary:disabled{opacity:.55;cursor:not-allowed;}',
+    '#gem-block-paste-overlay{position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;',
+    'align-items:center;justify-content:center;gap:16px;background:rgba(0,0,0,.45);color:#fff;',
+    'font:600 16px/1.3 Arial,sans-serif;}',
+    '#gem-block-paste-overlay .gem-block-paste-overlay__spinner{width:56px;height:56px;border-radius:50%;',
+    'border:5px solid rgba(255,255,255,.45);border-top-color:#fff;animation:gem-block-paste-spin .8s linear infinite;}',
+    '@keyframes gem-block-paste-spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}',
+  ].join('');
+  document.documentElement.appendChild(style);
+}
+
+function showBlockPasteOverlay() {
+  ensureBlockCopyMenuStyles();
+  let overlay = document.getElementById('gem-block-paste-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'gem-block-paste-overlay';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-label', 'Adding the blocks');
+    overlay.innerHTML = '<div class="gem-block-paste-overlay__spinner" role="status" aria-label="Adding the blocks"></div><p>Adding the blocks…</p>';
+    document.body.appendChild(overlay);
+  }
+}
+
+function hideBlockPasteOverlay() {
+  const overlay = document.getElementById('gem-block-paste-overlay');
+  if (overlay) overlay.remove();
+}
+
+function closeGemCopyMenu() {
+  if (gemCopyMenu) gemCopyMenu.remove();
+  gemCopyMenu = null;
+}
+
+function requestCopiedBlocks(blockIds) {
+  return new Promise((resolve) => {
+    const requestId = 'gem-block-copy-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const onMessage = (event) => {
+      if (event.source !== window) return;
+      const data = event.data;
+      if (!data || data.source !== 'gem-block-copy-response' || data.requestId !== requestId) return;
+      finish(data);
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(() => finish({ ok: false, error: 'Copying the blocks timed out.' }), 5000);
+    try {
+      window.postMessage({
+        source: 'gem-block-copy-request',
+        requestId,
+        blockIds,
+      }, '*');
+    } catch (err) {
+      finish({ ok: false, error: err && err.message ? err.message : 'Could not copy the blocks.' });
+    }
+  });
+}
+
+function requestBlockPasteAt(body, anchorId, placement) {
+  return new Promise((resolve) => {
+    const requestId = 'gem-block-paste-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const onMessage = (event) => {
+      if (event.source !== window) return;
+      const data = event.data;
+      if (!data || data.source !== 'gem-block-paste-response' || data.requestId !== requestId) return;
+      finish(data);
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(() => finish({ ok: false, error: 'Adding the blocks timed out.' }), 30000);
+    try {
+      window.postMessage({
+        source: 'gem-block-paste-request',
+        requestId,
+        body,
+        anchorId,
+        placement,
+      }, '*');
+    } catch (err) {
+      finish({ ok: false, error: err && err.message ? err.message : 'Could not add the blocks.' });
+    }
+  });
+}
+
+async function copyTextFromToolbar(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    try {
+      const helper = document.createElement('textarea');
+      helper.value = text;
+      helper.setAttribute('readonly', '');
+      helper.style.position = 'fixed';
+      helper.style.left = '-9999px';
+      document.body.appendChild(helper);
+      helper.select();
+      const ok = document.execCommand('copy');
+      helper.remove();
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+function blurActiveEditor(doc) {
+  if (!doc) return false;
+  let blurred = false;
+  let active = null;
+  try {
+    active = doc.activeElement;
+  } catch (_) {
+    active = null;
+  }
+  try {
+    const win = doc.defaultView;
+    const tm = win && (win.tinymce || win.tinyMCE);
+    const editor = tm && tm.activeEditor;
+    if (editor) {
+      const body = editor.getBody && editor.getBody();
+      const focused = typeof editor.hasFocus === 'function'
+        ? editor.hasFocus()
+        : !!(body && active && (body === active || (body.contains && body.contains(active))));
+      if (focused) {
+        if (typeof editor.save === 'function') editor.save();
+        if (typeof editor.fire === 'function') editor.fire('blur');
+        if (body && typeof body.blur === 'function') body.blur();
+        blurred = true;
+      }
+    }
+  } catch (_) {}
+  try {
+    const editable = active && active !== doc.body && active !== doc.documentElement && (
+      active.isContentEditable ||
+      (active.getAttribute && active.getAttribute('contenteditable') === 'true') ||
+      (active.closest && active.closest('[contenteditable="true"]'))
+    );
+    if (editable && typeof active.blur === 'function') {
+      active.blur();
+      blurred = true;
+    }
+  } catch (_) {}
+  return blurred;
+}
+
+async function flushActiveBlockEditors() {
+  const docs = [document];
+  previewIframeDocuments().forEach((doc) => docs.push(doc));
+  const blurred = docs.some((doc) => blurActiveEditor(doc));
+  if (blurred) await new Promise((resolve) => setTimeout(resolve, 180));
+}
+
+function readStoredBlockCopy() {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome || !chrome.storage || !chrome.storage.local) {
+        resolve(null);
+        return;
+      }
+      chrome.storage.local.get(GEM_BLOCK_COPY_STORAGE_KEY, (result) => {
+        if (chrome.runtime && chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        const value = result && result[GEM_BLOCK_COPY_STORAGE_KEY];
+        if (!value || value.gemBlockCopy !== 1 || !Array.isArray(value.blocks) || !value.blocks.length) {
+          resolve(null);
+          return;
+        }
+        resolve(value);
+      });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+function writeStoredBlockCopy(payload) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome || !chrome.storage || !chrome.storage.local) {
+        resolve(false);
+        return;
+      }
+      chrome.storage.local.set({ [GEM_BLOCK_COPY_STORAGE_KEY]: payload }, () => {
+        resolve(!(chrome.runtime && chrome.runtime.lastError));
+      });
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+function requestCurrentTemplateId() {
+  return new Promise((resolve) => {
+    const requestId = 'gem-template-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const onMessage = (event) => {
+      if (event.source !== window) return;
+      const data = event.data;
+      if (!data || data.source !== 'gem-campaign-template-response' || data.requestId !== requestId) return;
+      finish(data);
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(() => finish({ ok: false, error: 'Reading the template timed out.' }), 4000);
+    try {
+      window.postMessage({ source: 'gem-campaign-template-request', requestId }, '*');
+    } catch (err) {
+      finish({ ok: false, error: err && err.message ? err.message : 'Could not read the template.' });
+    }
+  });
+}
+
+function pasteMenuLabel(count, placement) {
+  const noun = count === 1 ? 'Block' : 'Blocks';
+  return placement === 'below' ? `Paste ${count} ${noun} Below` : `Paste ${count} ${noun} Above`;
+}
+
+function copySelectionLabel(count) {
+  const noun = count === 1 ? 'Block' : 'Blocks';
+  return `Copy ${count} ${noun}`;
+}
+
+function waitForPastedBlocks(blockIds) {
+  const wanted = (Array.isArray(blockIds) ? blockIds : []).map((id) => String(id || '').trim()).filter(Boolean);
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const tick = () => {
+      if (!wanted.length) {
+        resolve();
+        return;
+      }
+      const found = previewIframeDocuments().some((doc) => wanted.every((id) => {
+        try {
+          return !!doc.querySelector(`[e-block][e-block-id="${CSS.escape(id)}"]`);
+        } catch (_) {
+          return false;
+        }
+      }));
+      if (found || Date.now() - started > 20000) {
+        setTimeout(resolve, found ? 200 : 0);
+        return;
+      }
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
+function scrollToPastedBlocks(blockIds) {
+  const wanted = (Array.isArray(blockIds) ? blockIds : []).map((id) => String(id || '').trim()).filter(Boolean);
+  if (!wanted.length) return;
+  const wantedSet = new Set(wanted);
+  const docs = previewIframeDocuments();
+  for (let i = 0; i < docs.length; i += 1) {
+    const doc = docs[i];
+    const blocks = outermostPreviewBlocks(doc).filter((block) => wantedSet.has(String(block.getAttribute('e-block-id') || '').trim()));
+    if (!blocks.length) continue;
+    const firstId = wanted.find((id) => blocks.some((block) => String(block.getAttribute('e-block-id') || '') === id));
+    const target = blocks.find((block) => String(block.getAttribute('e-block-id') || '') === firstId) || blocks[0];
+    try {
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } catch (_) {
+      try { target.scrollIntoView(true); } catch (_) {}
+    }
+    return;
+  }
+}
+
+async function copyBlocksToClipboard(blockIds) {
+  const ids = [];
+  const seen = new Set();
+  (Array.isArray(blockIds) ? blockIds : []).forEach((id) => {
+    const key = String(id || '').trim();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    ids.push(key);
+  });
+  if (!ids.length) {
+    gemCopyToast('Select a block to copy.', 'error');
+    return;
+  }
+  await flushActiveBlockEditors();
+  const result = await requestCopiedBlocks(ids);
+  if (!result || !result.ok || typeof result.body !== 'string') {
+    gemCopyToast((result && result.error) || 'Could not copy the blocks.', 'error');
+    return;
+  }
+  let payload = null;
+  try {
+    payload = JSON.parse(result.body);
+  } catch (_) {
+    payload = null;
+  }
+  if (payload && typeof payload === 'object') payload.copiedAt = Date.now();
+  const stored = payload ? await writeStoredBlockCopy(payload) : false;
+  const shareText = payload ? JSON.stringify(payload, null, 2) : result.body;
+  const copied = await copyTextFromToolbar(shareText);
+  if (!stored && !copied) {
+    gemCopyToast('Could not store the copied blocks.', 'error');
+    return;
+  }
+  const count = result.count || ids.length;
+  const copiedLabel = count === 1 ? 'Copied 1 block.' : `Copied ${count} blocks.`;
+  if (!copied) {
+    gemCopyToast(copiedLabel + ' The clipboard could not be updated for sharing.', 'error');
+    return;
+  }
+  gemCopyToast(copiedLabel);
+}
+
+async function pasteBlocksFromClipboard(anchorId, placement) {
+  exitBlockCopyMode();
+  showBlockPasteOverlay();
+  try {
+    const id = String(anchorId || '').trim();
+    if (!id) {
+      gemCopyToast('Choose a block to paste next to.', 'error');
+      return;
+    }
+    await flushActiveBlockEditors();
+    const stored = await readStoredBlockCopy();
+    if (!stored) {
+      gemCopyToast('There are no copied blocks to paste.', 'error');
+      return;
+    }
+    const template = await requestCurrentTemplateId();
+    if (!template || !template.ok || String(stored.templateId || '') !== String(template.templateId || '')) {
+      gemCopyToast('These blocks come from an email with a different template.', 'error');
+      return;
+    }
+    const result = await requestBlockPasteAt(JSON.stringify(stored), id, placement);
+    if (!result || !result.ok) {
+      gemCopyToast((result && result.error) || 'Could not add the blocks.', 'error');
+      return;
+    }
+    const blockIds = Array.isArray(result.blockIds) ? result.blockIds : [];
+    await waitForPastedBlocks(blockIds);
+    scrollToPastedBlocks(blockIds);
+    const count = Number(result.count) || stored.blocks.length || 0;
+    const where = placement === 'below' ? 'below' : 'above';
+    const noun = count === 1 ? 'block' : 'blocks';
+    hideBlockPasteOverlay();
+    gemCopyToast(`Added ${count} ${noun} ${where} this block.`);
+  } finally {
+    hideBlockPasteOverlay();
+  }
+}
+
+function blockCopyModeCss() {
+  return [
+    '.gem-block-copy-shield{position:fixed;inset:0;z-index:2147483000;background:transparent;}',
+    '.gem-block-copy-overlay{position:fixed;z-index:2147483001;box-sizing:border-box;background:rgba(255,255,255,.5);cursor:pointer;}',
+    '.gem-block-copy-overlay:not([data-selected="true"]):hover{box-shadow:inset 0 0 0 2px rgba(15,23,42,.4);}',
+    '.gem-block-copy-overlay[data-selected="true"]{background:transparent;box-shadow:inset 0 0 0 3px #3d7eff;}',
+  ].join('');
+}
+
+function visiblePreviewIframe() {
+  let best = null;
+  let bestArea = 0;
+  document.querySelectorAll('iframe.e-contentblocks-preview__iframe, iframe.e-contentblocks-preview__iframe-desktop').forEach((iframe) => {
+    const rect = iframe.getBoundingClientRect();
+    const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+    if (area > bestArea) {
+      best = iframe;
+      bestArea = area;
+    }
+  });
+  return best;
+}
+
+function layoutBlockCopyChrome() {
+  const chrome = document.getElementById('gem-block-copy-chrome');
+  const iframe = visiblePreviewIframe();
+  if (!chrome || !iframe) return;
+  const rect = iframe.getBoundingClientRect();
+  const width = chrome.offsetWidth;
+  const height = chrome.offsetHeight;
+  chrome.style.left = Math.max(8, rect.right - width - 16) + 'px';
+  chrome.style.top = Math.max(8, rect.bottom - height - 16) + 'px';
+}
+
+function layoutBlockCopyOverlays(doc) {
+  doc.querySelectorAll('.gem-block-copy-overlay').forEach((overlay) => {
+    const block = overlay._gemBlock;
+    if (!block || !block.isConnected) {
+      overlay.style.display = 'none';
+      return;
+    }
+    const rect = block.getBoundingClientRect();
+    overlay.style.display = rect.width < 1 && rect.height < 1 ? 'none' : 'block';
+    overlay.style.left = rect.left + 'px';
+    overlay.style.top = rect.top + 'px';
+    overlay.style.width = Math.max(0, rect.width) + 'px';
+    overlay.style.height = Math.max(0, rect.height) + 'px';
+  });
+}
+
+function paintBlockCopySelection() {
+  if (!gemBlockCopyMode) return;
+  const selected = gemBlockCopyMode.selected;
+  gemBlockCopyMode.docs.forEach((doc) => {
+    doc.querySelectorAll('.gem-block-copy-overlay').forEach((overlay) => {
+      overlay.dataset.selected = selected.has(overlay.dataset.blockId) ? 'true' : 'false';
+    });
+  });
+  const confirm = document.querySelector('#gem-block-copy-chrome [data-gem-copy-confirm]');
+  if (confirm) {
+    confirm.disabled = selected.size === 0;
+    confirm.textContent = copySelectionLabel(selected.size);
+  }
+}
+
+function selectedBlockIdsInEmailOrder() {
+  const ids = [];
+  const seen = new Set();
+  const docs = (gemBlockCopyMode && gemBlockCopyMode.docs) || [];
+  const doc = docs.find((entry) => outermostPreviewBlocks(entry).length) || docs[0];
+  if (!doc) return ids;
+  outermostPreviewBlocks(doc).forEach((block) => {
+    const id = String(block.getAttribute('e-block-id') || '').trim();
+    if (!id || seen.has(id) || !gemBlockCopyMode.selected.has(id)) return;
+    seen.add(id);
+    ids.push(id);
+  });
+  return ids;
+}
+
+function setBlockToolbarHidden(hidden) {
+  document.querySelectorAll('.toolbar.e-contentblocks-toolbar').forEach((el) => {
+    if (hidden) {
+      if (el.dataset.gemCopyHidden == null) el.dataset.gemCopyHidden = el.style.display || '';
+      el.style.display = 'none';
+      return;
+    }
+    if (el.dataset.gemCopyHidden == null) return;
+    el.style.display = el.dataset.gemCopyHidden;
+    delete el.dataset.gemCopyHidden;
+  });
+}
+
+function exitBlockCopyMode() {
+  const mode = gemBlockCopyMode;
+  if (!mode) return;
+  gemBlockCopyMode = null;
+  if (mode.frame) cancelAnimationFrame(mode.frame);
+  setBlockToolbarHidden(false);
+  const chrome = document.getElementById('gem-block-copy-chrome');
+  if (chrome) chrome.remove();
+  mode.cleanups.forEach((cleanup) => {
+    try { cleanup(); } catch (_) {}
+  });
+  mode.docs.forEach((doc) => {
+    doc.querySelectorAll('.gem-block-copy-shield,.gem-block-copy-overlay,.gem-block-copy-chrome,#gem-block-copy-style').forEach((el) => {
+      el.remove();
+    });
+  });
+}
+
+function toggleBlockCopySelection(blockId) {
+  if (!gemBlockCopyMode || !blockId) return;
+  const selected = gemBlockCopyMode.selected;
+  if (selected.has(blockId)) selected.delete(blockId);
+  else selected.add(blockId);
+  paintBlockCopySelection();
+}
+
+function createBlockCopyChrome() {
+  ensureBlockCopyMenuStyles();
+  const chrome = document.createElement('div');
+  chrome.id = 'gem-block-copy-chrome';
+  chrome.className = 'gem-block-copy-chrome';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'e-btn cancel-btn';
+  cancel.dataset.gemCopyCancel = 'true';
+  cancel.textContent = 'Cancel';
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.className = 'e-btn e-btn-primary';
+  confirm.dataset.gemCopyConfirm = 'true';
+  confirm.textContent = copySelectionLabel(1);
+  chrome.append(cancel, confirm);
+  document.body.appendChild(chrome);
+  cancel.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    exitBlockCopyMode();
+  });
+  confirm.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!gemBlockCopyMode || gemBlockCopyMode.selected.size === 0) return;
+    const ids = selectedBlockIdsInEmailOrder();
+    exitBlockCopyMode();
+    void copyBlocksToClipboard(ids);
+  });
+}
+
+function installBlockCopyMode(doc) {
+  const cleanups = [];
+  if (!doc.getElementById('gem-block-copy-style')) {
+    const style = doc.createElement('style');
+    style.id = 'gem-block-copy-style';
+    style.textContent = blockCopyModeCss();
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+
+  const shield = doc.createElement('div');
+  shield.className = 'gem-block-copy-shield';
+  doc.body.appendChild(shield);
+
+  outermostPreviewBlocks(doc).forEach((block) => {
+    const id = String(block.getAttribute('e-block-id') || '').trim();
+    if (!id) return;
+    const overlay = doc.createElement('div');
+    overlay.className = 'gem-block-copy-overlay';
+    overlay.dataset.blockId = id;
+    overlay._gemBlock = block;
+    doc.body.appendChild(overlay);
+  });
+
+  const stopEvent = (event) => {
+    const target = event.target;
+    if (target && target.closest && target.closest('.gem-block-copy-chrome')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'click') {
+      const overlay = target && target.closest && target.closest('.gem-block-copy-overlay');
+      if (overlay) toggleBlockCopySelection(overlay.dataset.blockId || '');
+    }
+  };
+  ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'dragstart', 'mouseover'].forEach((type) => {
+    doc.addEventListener(type, stopEvent, true);
+    cleanups.push(() => doc.removeEventListener(type, stopEvent, true));
+  });
+
+  const onKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      exitBlockCopyMode();
+      return;
+    }
+    const target = event.target;
+    if (target && target.closest && target.closest('.gem-block-copy-chrome')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  doc.addEventListener('keydown', onKeyDown, true);
+  cleanups.push(() => doc.removeEventListener('keydown', onKeyDown, true));
+
+  const onWheel = (event) => {
+    if (event.target && event.target.closest && event.target.closest('.gem-block-copy-chrome')) {
+      event.preventDefault();
+      return;
+    }
+    const scroller = doc.scrollingElement || doc.documentElement;
+    if (!scroller) return;
+    let deltaY = event.deltaY;
+    let deltaX = event.deltaX;
+    if (event.deltaMode === 1) {
+      deltaY *= 16;
+      deltaX *= 16;
+    } else if (event.deltaMode === 2) {
+      deltaY *= scroller.clientHeight || 0;
+      deltaX *= scroller.clientWidth || 0;
+    }
+    scroller.scrollTop += deltaY;
+    scroller.scrollLeft += deltaX;
+    event.preventDefault();
+  };
+  doc.addEventListener('wheel', onWheel, { capture: true, passive: false });
+  cleanups.push(() => doc.removeEventListener('wheel', onWheel, { capture: true }));
+
+  try {
+    doc.activeElement && doc.activeElement.blur && doc.activeElement.blur();
+  } catch (_) {}
+
+  return cleanups;
+}
+
+function startBlockCopyMode(startId) {
+  exitBlockCopyMode();
+  closeGemCopyMenu();
+  const docs = previewIframeDocuments();
+  if (!docs.length) {
+    gemCopyToast('The email preview is not ready.', 'error');
+    return;
+  }
+  const cleanups = [];
+  docs.forEach((doc) => {
+    cleanups.push(...installBlockCopyMode(doc));
+  });
+  createBlockCopyChrome();
+  const selected = new Set();
+  const start = String(startId || '').trim();
+  if (start && docs.some((doc) => Array.from(doc.querySelectorAll('.gem-block-copy-overlay')).some((overlay) => overlay.dataset.blockId === start))) {
+    selected.add(start);
+  }
+  gemBlockCopyMode = { docs, cleanups, selected, frame: 0 };
+  setBlockToolbarHidden(true);
+  paintBlockCopySelection();
+  docs.forEach((doc) => layoutBlockCopyOverlays(doc));
+  layoutBlockCopyChrome();
+  const track = () => {
+    if (!gemBlockCopyMode) return;
+    const alive = gemBlockCopyMode.docs.some((doc) => doc.body && doc.body.isConnected);
+    if (!alive) {
+      exitBlockCopyMode();
+      return;
+    }
+    gemBlockCopyMode.docs.forEach((doc) => {
+      try { layoutBlockCopyOverlays(doc); } catch (_) {}
+    });
+    try { layoutBlockCopyChrome(); } catch (_) {}
+    gemBlockCopyMode.frame = requestAnimationFrame(track);
+  };
+  track();
+}
+
+function onGemCopyMenuPointerDown(event) {
+  if (!gemCopyMenu) return;
+  const target = event.target;
+  if (target && gemCopyMenu.contains(target)) return;
+  if (target && target.closest && target.closest(`[block-toolbar-button="${GEM_COPY_BLOCKS_BTN_ID}"]`)) return;
+  closeGemCopyMenu();
+}
+
+function onGemCopyMenuKeyDown(event) {
+  if (event.key !== 'Escape') return;
+  if (gemCopyMenu) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeGemCopyMenu();
+    return;
+  }
+  exitBlockCopyMode();
+}
+
+function bindGemCopyMenuDismiss(doc) {
+  if (!doc || !doc.documentElement || doc.documentElement.dataset.gemCopyMenuDismiss === '1') return;
+  doc.documentElement.dataset.gemCopyMenuDismiss = '1';
+  doc.addEventListener('pointerdown', onGemCopyMenuPointerDown, true);
+  doc.addEventListener('keydown', onGemCopyMenuKeyDown, true);
+}
+
+function bindGemCopyMenuDismissTree(doc) {
+  bindGemCopyMenuDismiss(doc);
+  let frames = [];
+  try {
+    frames = Array.from(doc.querySelectorAll('iframe, frame'));
+  } catch (_) {
+    return;
+  }
+  frames.forEach((frame) => {
+    let child = null;
+    try {
+      child = frame.contentDocument || frame.contentWindow?.document || null;
+    } catch (_) {
+      child = null;
+    }
+    if (child) bindGemCopyMenuDismissTree(child);
+    if (frame.dataset.gemCopyMenuDismissLoad === '1') return;
+    frame.dataset.gemCopyMenuDismissLoad = '1';
+    frame.addEventListener('load', () => {
+      try {
+        const next = frame.contentDocument || frame.contentWindow?.document || null;
+        if (next) bindGemCopyMenuDismissTree(next);
+      } catch (_) {}
+    });
+  });
+}
+
+function bindGemCopyMenuDismissEverywhere() {
+  const roots = [document];
+  try {
+    if (window.top && window.top.document && window.top.document !== document) roots.push(window.top.document);
+  } catch (_) {}
+  roots.forEach((doc) => bindGemCopyMenuDismissTree(doc));
+}
+
+let gemCopyMenuToken = 0;
+
+async function openGemCopyMenu(btn) {
+  const token = ++gemCopyMenuToken;
+  closeGemCopyMenu();
+  bindGemCopyMenuDismissEverywhere();
+  ensureBlockCopyMenuStyles();
+  const blockId = btn.getAttribute('e-block-id') || '';
+  const [stored, template] = await Promise.all([
+    readStoredBlockCopy(),
+    requestCurrentTemplateId(),
+  ]);
+  if (token !== gemCopyMenuToken || !btn.isConnected) return;
+  const count = stored && Array.isArray(stored.blocks) ? stored.blocks.length : 0;
+  const canPaste = !!(stored && template && template.ok && count > 0 && String(stored.templateId || '') === String(template.templateId || ''));
+  const menuItems = [
+    ['copy-one', 'Copy Block'],
+    ['copy-many', 'Copy Multiple Blocks'],
+  ];
+  if (canPaste) {
+    menuItems.push(['paste-above', pasteMenuLabel(count, 'above')]);
+    menuItems.push(['paste-below', pasteMenuLabel(count, 'below')]);
+  }
+  const menu = document.createElement('div');
+  menu.className = 'gem-block-copy-menu';
+  menu.setAttribute('role', 'menu');
+  menuItems.forEach(([action, label]) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.dataset.action = action;
+    item.textContent = label;
+    menu.appendChild(item);
+  });
+  document.body.appendChild(menu);
+  const rect = btn.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  let top = rect.bottom + 4;
+  let left = rect.left;
+  if (left + menuRect.width > window.innerWidth - 8) left = window.innerWidth - menuRect.width - 8;
+  if (top + menuRect.height > window.innerHeight - 8) top = Math.max(8, rect.top - menuRect.height - 4);
+  menu.style.top = top + 'px';
+  menu.style.left = Math.max(8, left) + 'px';
+  gemCopyMenu = menu;
+  menu.addEventListener('click', (event) => {
+    const item = event.target && event.target.closest && event.target.closest('button[data-action]');
+    if (!item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = item.dataset.action;
+    closeGemCopyMenu();
+    if (action === 'copy-one') void copyBlocksToClipboard(blockId ? [blockId] : []);
+    else if (action === 'copy-many') startBlockCopyMode(blockId);
+    else if (action === 'paste-above') void pasteBlocksFromClipboard(blockId, 'above');
+    else if (action === 'paste-below') void pasteBlocksFromClipboard(blockId, 'below');
+  });
+}
+
+function setupBlockCopyMenu() {
+  if (document.documentElement.dataset.gemBlockCopyMenu === '1') return;
+  document.documentElement.dataset.gemBlockCopyMenu = '1';
+  bindGemCopyMenuDismissEverywhere();
+  if (typeof window.gemDomWatchSubscribe === 'function') {
+    window.gemDomWatchSubscribe(() => {
+      if (gemCopyMenu) bindGemCopyMenuDismissEverywhere();
+    });
+  }
+}
+
+function currentCopyButton(toolbarEl) {
+  return toolbarEl.querySelector(`[block-toolbar-button="${GEM_COPY_BLOCKS_BTN_ID}"]`);
+}
+
+function ensureCopyTooltip(btn) {
+  const parent = btn && btn.parentElement;
+  if (parent && parent.tagName === 'E-TOOLTIP' && parent.getAttribute('e-button-id') === GEM_COPY_BLOCKS_BTN_ID) {
+    parent.setAttribute('content', 'Copy/Paste Blocks');
+    parent.setAttribute('aria-description', 'Copy/Paste Blocks');
+    return parent;
+  }
+  const tooltip = document.createElement('e-tooltip');
+  tooltip.setAttribute('content', 'Copy/Paste Blocks');
+  tooltip.setAttribute('e-button-id', GEM_COPY_BLOCKS_BTN_ID);
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.setAttribute('aria-description', 'Copy/Paste Blocks');
+  if (btn.parentElement) btn.replaceWith(tooltip);
+  tooltip.appendChild(btn);
+  return tooltip;
+}
+
+function injectCopyBlocksButtonIntoToolbar(toolbarEl) {
+  const actions = toolbarEl.querySelector(GEM_TOOLBAR_ACTIONS_SELECTOR);
+  if (!actions) return { status: 'skipped', reason: 'no-actions-container' };
+
+  const reorderBtn = toolbarEl.querySelector(GEM_REORDER_BTN_SELECTOR);
+  if (!reorderBtn) return { status: 'skipped', reason: 'no-reorder-button' };
+
+  const eBlockId = reorderBtn.getAttribute('e-block-id') || '';
+  const existingBtn = currentCopyButton(toolbarEl);
+  if (existingBtn) {
+    if ((existingBtn.getAttribute('e-block-id') || '') !== eBlockId) {
+      if (eBlockId) existingBtn.setAttribute('e-block-id', eBlockId);
+      else existingBtn.removeAttribute('e-block-id');
+    }
+    placeGemToolbarIcon(toolbarEl, ensureCopyTooltip(existingBtn));
+    return { status: 'skipped', reason: 'already-present', blockId: eBlockId };
+  }
+
+  const tooltip = document.createElement('e-tooltip');
+  tooltip.setAttribute('content', 'Copy/Paste Blocks');
+  tooltip.setAttribute('e-button-id', GEM_COPY_BLOCKS_BTN_ID);
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.setAttribute('aria-description', 'Copy/Paste Blocks');
+
+  const btn = document.createElement('div');
+  btn.className = `e-btn e-btn-onlyicon e-btn-on_overlay e-svgclickfix ${GEM_COPY_BLOCKS_BTN_CLASS}`;
+  btn.setAttribute('block-toolbar-button', GEM_COPY_BLOCKS_BTN_ID);
+  if (eBlockId) btn.setAttribute('e-block-id', eBlockId);
+  btn.innerHTML = `
+    <e-icon icon="ac-web_add">
+      <div aria-hidden="true" class="e-icon-wrapper">
+        <div class="e-icon">${GEM_COPY_ICON_GLYPH}</div>
+      </div>
+    </e-icon>
+  `.trim();
+
+  btn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (gemCopyMenu && gemCopyMenu.isConnected) {
+      closeGemCopyMenu();
+      return;
+    }
+    openGemCopyMenu(btn);
+  });
+
+  tooltip.appendChild(btn);
+  placeGemToolbarIcon(toolbarEl, tooltip);
+  const inserted = !!toolbarEl.querySelector(`[block-toolbar-button="${GEM_COPY_BLOCKS_BTN_ID}"]`);
+  return {
+    status: inserted ? 'added' : 'skipped',
+    reason: inserted ? '' : 'insert-failed',
+    blockId: eBlockId,
   };
 }
 

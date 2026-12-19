@@ -75,7 +75,9 @@ console.log("[Gem] alt-text-preview.js loaded");
   // ── Button injection ──────────────────────────────────
 
   function injectButton() {
-    if (document.getElementById("altTextPreviewButton")) return;
+    const existing = document.getElementById("altTextPreviewButton");
+    if (existing && existing.isConnected) return;
+    buttonEl = null;
 
     const anchor = document.querySelector(ANCHOR_SELECTOR);
     if (!anchor) return;
@@ -108,14 +110,14 @@ console.log("[Gem] alt-text-preview.js loaded");
   }
 
   function waitForButtonGroup() {
-    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
-      injectButton();
+    if (typeof window.gemWatchCampaignPreviewToolbarButton === "function") {
+      window.gemWatchCampaignPreviewToolbarButton("altTextPreviewButton", injectButton);
       return;
     }
 
-    window.gemDomWatchWaitFor(BUTTON_GROUP_SELECTOR, function () {
-      if (document.querySelector(ANCHOR_SELECTOR)) injectButton();
-    });
+    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
+      injectButton();
+    }
   }
 
   // ── Toggle ────────────────────────────────────────────

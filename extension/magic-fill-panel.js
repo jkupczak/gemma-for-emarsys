@@ -19,6 +19,10 @@ console.log('[Gem] magic-fill-panel.js loaded');
   let globalTabHandlerBound = false;
   let panelHandlersBound = false;
   let operationInFlight = false;
+  let skeletonRequestGen = 0;
+  let skeletonLabelTimer = null;
+  let draftFillCanUndo = false;
+  const SKELETON_BUTTON_LABEL = 'Get Skeleton';
 
   // Gated by debug-logging-gate.js when "Enable debug logging" is off.
   const MF_LOG = '[Gem][MagicFill]';
@@ -169,6 +173,85 @@ console.log('[Gem] magic-fill-panel.js loaded');
     return false;
   }
 
+  const EMARSYS_PANEL_SEGMENTS = [
+    'email-basics',
+    'blocks',
+    'links',
+    'latest-media',
+    'variables',
+    'versions',
+    'languages',
+    'locales',
+  ];
+
+  const EMARSYS_TAB_SEGMENTS = {
+    emailBasicsTab: 'email-basics',
+    blocksTab: 'blocks',
+    linksTab: 'links',
+    latestMediaTab: 'latest-media',
+    variablesEditorTab: 'variables',
+    languageTab: 'languages',
+    localesTab: 'locales',
+    versionsTab: 'versions',
+  };
+
+  function emarsysPanelSegment(hash) {
+    const path = String(hash || '').replace(/^#/, '').split('?')[0];
+    const parts = path.split('/').filter(Boolean);
+    const last = parts[parts.length - 1] || '';
+    return EMARSYS_PANEL_SEGMENTS.indexOf(last) >= 0 ? last : '';
+  }
+
+  function hashWithPanelSegment(hash, segment) {
+    const raw = String(hash || '#/blocks');
+    const queryAt = raw.indexOf('?');
+    const query = queryAt >= 0 ? raw.slice(queryAt) : '';
+    const path = (queryAt >= 0 ? raw.slice(0, queryAt) : raw).replace(/^#/, '');
+    const parts = path.split('/').filter(Boolean);
+    if (!parts.length) parts.push(segment);
+    else parts[parts.length - 1] = segment;
+    return '#/' + parts.join('/') + query;
+  }
+
+  function hashForEmarsysTab(tab) {
+    const item = tab.querySelector('e-verticalnav-item') || tab.querySelector('a[href]');
+    const href = item && item.getAttribute('href');
+    if (href) {
+      const hashIndex = href.indexOf('#');
+      if (hashIndex >= 0) return href.slice(hashIndex);
+      if (href.charAt(0) === '/') return '#' + href;
+    }
+    const segment = EMARSYS_TAB_SEGMENTS[tab.id];
+    if (!segment) return '';
+    return hashWithPanelSegment(location.hash, segment);
+  }
+
+  function detourPanelSegment(segment) {
+    return segment === 'blocks' ? 'links' : 'blocks';
+  }
+
+  function unloadEmarsysPanel() {
+    const current = location.hash || '#/blocks';
+    const segment = emarsysPanelSegment(current);
+    if (!segment) return;
+    const next = hashWithPanelSegment(current, detourPanelSegment(segment));
+    if (next !== current) location.hash = next;
+  }
+
+  function navigateToEmarsysPanel(targetHash) {
+    if (!targetHash) return;
+    const currentSegment = emarsysPanelSegment(location.hash);
+    const targetSegment = emarsysPanelSegment(targetHash);
+    if (currentSegment && currentSegment === targetSegment) {
+      location.hash = hashWithPanelSegment(targetHash, detourPanelSegment(targetSegment));
+      setTimeout(() => {
+        location.hash = targetHash;
+      }, 50);
+      return;
+    }
+    location.hash = targetHash;
+  }
+
   function hideNonRouterOutletChildren(navContent) {
     Array.from(navContent.children).forEach((child) => {
       if (child.tagName === 'ROUTER-OUTLET') return;
@@ -226,35 +309,91 @@ console.log('[Gem] magic-fill-panel.js loaded');
       <div class="e-section__title">Gemma Magic Fill <sup>BETA</sup></div>
     </div>
     <div class="e-section__content">
-      <p class="gem-magic-fill-help">
-        Paste a JSON object whose keys match <code>[[placeholders]]</code> in the subject line, preview text, and email body.
-        Language-nested JSON (e.g. <code>{"en-US": {...}, "pt-BR": {...}}</code>) is applied across matching campaign languages.
-      </p>
-      <div class="gem-magic-fill-field e-margin-bottom-s">
-        <label class="gem-magic-fill-label" for="gem-magic-fill-json">JSON</label>
-        <textarea
-          id="gem-magic-fill-json"
-          class="e-input gem-magic-fill-json"
-          rows="12"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder='{\n  "subject": "Lorem ipsum",\n  "preview_text": "abc",\n  "title": "this is the title"\n}'
-        ></textarea>
-        <div class="gem-magic-fill-json-status" data-role="jsonStatus" hidden aria-live="polite"></div>
+      <div class="gem-magic-fill-tabs" role="tablist" aria-label="Gemma Magic Fill">
+        <button
+          type="button"
+          class="gem-magic-fill-tab"
+          id="gem-magic-fill-tab-editor"
+          role="tab"
+          aria-selected="false"
+          aria-controls="gem-magic-fill-panel-editor"
+          data-gem-magic-fill-tab="editor"
+        >Editor Fill</button>
+        <button
+          type="button"
+          class="gem-magic-fill-tab gem-magic-fill-tab--active"
+          id="gem-magic-fill-tab-draft"
+          role="tab"
+          aria-selected="true"
+          aria-controls="gem-magic-fill-panel-draft"
+          data-gem-magic-fill-tab="draft"
+        >Draft Fill</button>
       </div>
-      <div class="gem-magic-fill-progress" data-role="progress" hidden></div>
-      <button type="button" class="e-btn gem-magic-fill-scan" data-role="scanBtn" disabled>Scan Placeholders</button>
-      <div class="gem-magic-fill-results" data-role="results" hidden></div>
-      <button type="button" class="e-btn e-btn-primary gem-magic-fill-apply e-margin-top-s" data-role="applyBtn" hidden disabled>Apply Magic Fill</button>
-      <div class="gem-magic-fill-confirm" data-role="confirmBox" hidden>
-        <div class="gem-magic-fill-confirm-summary" data-role="confirmSummary"></div>
-        <div class="gem-magic-fill-confirm-actions">
-          <button type="button" class="e-btn e-btn-primary" data-role="confirmBtn">Apply anyway</button>
-          <button type="button" class="e-btn" data-role="cancelConfirmBtn">Cancel</button>
+      <div
+        class="gem-magic-fill-tab-panel"
+        id="gem-magic-fill-panel-draft"
+        role="tabpanel"
+        aria-labelledby="gem-magic-fill-tab-draft"
+        data-gem-magic-fill-panel="draft"
+      >
+        <p class="gem-magic-fill-help">
+          Get Skeleton shows the email currently in the editor, including changes that have not been saved. Paste a modified copy below to load it into the editor. Undo load puts the email back to how it looked just before that load. Nothing is written to Emarsys until you save the campaign yourself.
+        </p>
+        <button type="button" class="e-btn e-btn-primary gem-magic-fill-skeleton" data-role="skeletonBtn">Get Skeleton</button>
+        <div class="gem-magic-fill-field e-margin-top-s">
+          <label class="gem-magic-fill-label" for="gem-magic-fill-draft-payload">Draft payload</label>
+          <textarea
+            id="gem-magic-fill-draft-payload"
+            class="e-input gem-magic-fill-json"
+            rows="12"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="Paste a modified draft payload"
+            data-role="draftPayloadInput"
+          ></textarea>
+          <div class="gem-magic-fill-json-status" data-role="draftPayloadStatus" hidden aria-live="polite"></div>
         </div>
+        <button type="button" class="e-btn e-btn-primary gem-magic-fill-draft-save e-margin-top-s" data-role="draftSaveBtn" disabled>Load into Editor</button>
+        <button type="button" class="e-btn gem-magic-fill-draft-undo e-margin-top-s" data-role="draftUndoBtn" disabled title="Return the email to how it looked before the last load">Undo load</button>
       </div>
-      <div class="gem-magic-fill-actions e-margin-top-s">
-        <button type="button" class="e-btn gem-magic-fill-clear" data-role="clearBtn">Clear</button>
+      <div
+        class="gem-magic-fill-tab-panel"
+        id="gem-magic-fill-panel-editor"
+        role="tabpanel"
+        aria-labelledby="gem-magic-fill-tab-editor"
+        data-gem-magic-fill-panel="editor"
+        hidden
+      >
+        <p class="gem-magic-fill-help">
+          Paste a JSON object whose keys match <code>[[placeholders]]</code> in the subject line, preview text, and email body.
+          Language-nested JSON (e.g. <code>{"en-US": {...}, "pt-BR": {...}}</code>) is applied across matching campaign languages.
+        </p>
+        <div class="gem-magic-fill-field e-margin-bottom-s">
+          <label class="gem-magic-fill-label" for="gem-magic-fill-json">JSON</label>
+          <textarea
+            id="gem-magic-fill-json"
+            class="e-input gem-magic-fill-json"
+            rows="12"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder='{\n  "subject": "Lorem ipsum",\n  "preview_text": "abc",\n  "title": "this is the title"\n}'
+          ></textarea>
+          <div class="gem-magic-fill-json-status" data-role="jsonStatus" hidden aria-live="polite"></div>
+        </div>
+        <div class="gem-magic-fill-progress" data-role="progress" hidden></div>
+        <button type="button" class="e-btn gem-magic-fill-scan" data-role="scanBtn" disabled>Scan Placeholders</button>
+        <div class="gem-magic-fill-results" data-role="results" hidden></div>
+        <button type="button" class="e-btn e-btn-primary gem-magic-fill-apply e-margin-top-s" data-role="applyBtn" hidden disabled>Apply Magic Fill</button>
+        <div class="gem-magic-fill-confirm" data-role="confirmBox" hidden>
+          <div class="gem-magic-fill-confirm-summary" data-role="confirmSummary"></div>
+          <div class="gem-magic-fill-confirm-actions">
+            <button type="button" class="e-btn e-btn-primary" data-role="confirmBtn">Apply anyway</button>
+            <button type="button" class="e-btn" data-role="cancelConfirmBtn">Cancel</button>
+          </div>
+        </div>
+        <div class="gem-magic-fill-actions e-margin-top-s">
+          <button type="button" class="e-btn gem-magic-fill-clear" data-role="clearBtn">Clear</button>
+        </div>
       </div>
     </div>
   </div>
@@ -282,6 +421,11 @@ console.log('[Gem] magic-fill-panel.js loaded');
       confirmBtn: panel.querySelector('[data-role="confirmBtn"]'),
       cancelConfirmBtn: panel.querySelector('[data-role="cancelConfirmBtn"]'),
       clearBtn: panel.querySelector('[data-role="clearBtn"]'),
+      skeletonBtn: panel.querySelector('[data-role="skeletonBtn"]'),
+      draftPayloadInput: panel.querySelector('[data-role="draftPayloadInput"]'),
+      draftPayloadStatus: panel.querySelector('[data-role="draftPayloadStatus"]'),
+      draftSaveBtn: panel.querySelector('[data-role="draftSaveBtn"]'),
+      draftUndoBtn: panel.querySelector('[data-role="draftUndoBtn"]'),
     };
   }
 
@@ -299,41 +443,123 @@ console.log('[Gem] magic-fill-panel.js loaded');
     }
   }
 
-  function updateJsonStatus() {
-    const els = getFormElements();
-    if (!els?.jsonStatus) return;
+  // The same _id across languages is one block. A repeated _id inside one language's
+  // blocks array is a second block Emarsys will not keep after save.
+  function duplicateBlockIdsInSameLanguage(raw) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(raw ?? '').trim());
+    } catch (_) {
+      return [];
+    }
+    const campaign = parsed && parsed.campaign && typeof parsed.campaign === 'object' && !Array.isArray(parsed.campaign)
+      ? parsed.campaign
+      : parsed;
+    const contents = campaign && campaign.contents;
+    if (!contents || typeof contents !== 'object' || Array.isArray(contents)) return [];
 
-    const result = validateJsonText(readJsonText());
-    els.jsonStatus.classList.remove(
+    const dupes = [];
+    Object.keys(contents).forEach((locale) => {
+      const blocks = contents[locale] && contents[locale].blocks;
+      if (!Array.isArray(blocks)) return;
+      const counts = new Map();
+      blocks.forEach((block) => {
+        const id = block && block._id != null ? String(block._id).trim() : '';
+        if (!id) return;
+        counts.set(id, (counts.get(id) || 0) + 1);
+      });
+      counts.forEach((count, id) => {
+        if (count >= 2) dupes.push({ locale, id, count });
+      });
+    });
+    return dupes;
+  }
+
+  function duplicateBlockWarning(raw) {
+    const dupes = duplicateBlockIdsInSameLanguage(raw);
+    if (!dupes.length) return '';
+    const listed = dupes.slice(0, 3).map((item) => `${item.locale} · ${item.id} ×${item.count}`);
+    const extra = dupes.length > 3 ? ` (+${dupes.length - 3} more)` : '';
+    return '2 or more blocks share the same _id (' + listed.join('; ') + extra + '). Every identical block after the first will not remember any edits you make to it after you save.';
+  }
+
+  function paintJsonStatus(statusEl, raw) {
+    const result = validateJsonText(raw);
+    if (!statusEl) return result;
+
+    statusEl.classList.remove(
       'gem-magic-fill-json-status--valid',
-      'gem-magic-fill-json-status--invalid'
+      'gem-magic-fill-json-status--invalid',
+      'gem-magic-fill-json-status--warning'
     );
 
     if (result.state === 'empty') {
-      els.jsonStatus.hidden = true;
-      els.jsonStatus.innerHTML = '';
-      return;
+      statusEl.hidden = true;
+      statusEl.innerHTML = '';
+      return result;
     }
 
-    els.jsonStatus.hidden = false;
-    if (result.state === 'valid') {
-      els.jsonStatus.classList.add('gem-magic-fill-json-status--valid');
-      els.jsonStatus.innerHTML =
-        '<span class="gem-magic-fill-json-status-icon" aria-hidden="true">✓</span>' +
-        `<span class="gem-magic-fill-json-status-text">${escapeHtml(result.message)}</span>`;
-      return;
-    }
-
-    els.jsonStatus.classList.add('gem-magic-fill-json-status--invalid');
-    els.jsonStatus.innerHTML =
-      '<span class="gem-magic-fill-json-status-icon" aria-hidden="true">✕</span>' +
+    statusEl.hidden = false;
+    const valid = result.state === 'valid';
+    statusEl.classList.add(valid ? 'gem-magic-fill-json-status--valid' : 'gem-magic-fill-json-status--invalid');
+    statusEl.innerHTML =
+      `<span class="gem-magic-fill-json-status-icon" aria-hidden="true">${valid ? '✓' : '✕'}</span>` +
       `<span class="gem-magic-fill-json-status-text">${escapeHtml(result.message)}</span>`;
+    return result;
+  }
+
+  function updateJsonStatus() {
+    const els = getFormElements();
+    if (!els?.jsonStatus) return;
+    paintJsonStatus(els.jsonStatus, readJsonText());
   }
 
   function readJsonText() {
     const els = getFormElements();
     return String(els?.jsonInput?.value || '');
   }
+
+  function readDraftPayloadText() {
+    const els = getFormElements();
+    return String(els?.draftPayloadInput?.value || '');
+  }
+
+  function updateDraftPayloadStatus() {
+    const els = getFormElements();
+    if (!els) return;
+    const raw = readDraftPayloadText();
+    const result = paintJsonStatus(els.draftPayloadStatus, raw);
+    const warning = result.state === 'valid' ? duplicateBlockWarning(raw) : '';
+    if (warning && els.draftPayloadStatus) {
+      els.draftPayloadStatus.classList.remove('gem-magic-fill-json-status--valid');
+      els.draftPayloadStatus.classList.add('gem-magic-fill-json-status--warning');
+      els.draftPayloadStatus.innerHTML =
+        '<span class="gem-magic-fill-json-status-icon" aria-hidden="true">!</span>' +
+        '<span class="gem-magic-fill-json-status-text">' + escapeHtml(warning) + '</span>';
+    }
+    if (els.draftSaveBtn) {
+      els.draftSaveBtn.disabled = operationInFlight || result.state !== 'valid';
+    }
+    syncDraftUndoButton();
+  }
+
+  function syncDraftUndoButton() {
+    const button = getFormElements()?.draftUndoBtn;
+    if (!button) return;
+    button.disabled = operationInFlight || !draftFillCanUndo;
+  }
+
+  function setDraftFillCanUndo(canUndo) {
+    draftFillCanUndo = !!canUndo;
+    syncDraftUndoButton();
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== 'gem-block-paste-response') return;
+    if (typeof data.canUndo === 'boolean') setDraftFillCanUndo(data.canUndo);
+  });
 
   function setBusy(busy, message = '') {
     operationInFlight = !!busy;
@@ -357,6 +583,10 @@ console.log('[Gem] magic-fill-panel.js loaded');
     if (els.clearBtn) els.clearBtn.disabled = busy;
     if (els.confirmBtn) els.confirmBtn.disabled = busy;
     if (els.cancelConfirmBtn) els.cancelConfirmBtn.disabled = busy;
+    if (els.skeletonBtn) els.skeletonBtn.disabled = busy;
+    if (els.draftPayloadInput) els.draftPayloadInput.disabled = busy;
+    updateDraftPayloadStatus();
+    syncDraftUndoButton();
   }
 
   function syncActionButtonState() {
@@ -1176,6 +1406,145 @@ console.log('[Gem] magic-fill-panel.js loaded');
     }
   }
 
+  function setActiveMagicFillTab(tabName) {
+    const panel = getPanelRoot();
+    if (!panel) return;
+    panel.querySelectorAll('[data-gem-magic-fill-tab]').forEach((btn) => {
+      const active = btn.getAttribute('data-gem-magic-fill-tab') === tabName;
+      btn.classList.toggle('gem-magic-fill-tab--active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    panel.querySelectorAll('[data-gem-magic-fill-panel]').forEach((section) => {
+      section.hidden = section.getAttribute('data-gem-magic-fill-panel') !== tabName;
+    });
+  }
+
+  function setSkeletonButtonLabel(label) {
+    if (skeletonLabelTimer) {
+      clearTimeout(skeletonLabelTimer);
+      skeletonLabelTimer = null;
+    }
+    const button = getFormElements()?.skeletonBtn;
+    if (button) button.textContent = label || SKELETON_BUTTON_LABEL;
+  }
+
+  function showSkeletonCopiedLabel() {
+    setSkeletonButtonLabel('Copied to clipboard');
+    skeletonLabelTimer = setTimeout(() => setSkeletonButtonLabel(SKELETON_BUTTON_LABEL), 2500);
+  }
+
+  function formatSkeletonPayload(raw) {
+    const text = String(raw ?? '');
+    try {
+      return JSON.stringify(JSON.parse(text), null, 2);
+    } catch (_) {
+      return text;
+    }
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      try {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.setAttribute('readonly', '');
+        helper.style.position = 'fixed';
+        helper.style.left = '-9999px';
+        document.body.appendChild(helper);
+        helper.select();
+        const ok = document.execCommand('copy');
+        helper.remove();
+        return !!ok;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  function requestLiveSkeleton() {
+    return new Promise((resolve) => {
+      const requestId = 'gem-skeleton-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let settled = false;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const onMessage = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.source !== 'gem-draft-skeleton-response' || data.requestId !== requestId) return;
+        finish(data);
+      };
+
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => {
+        finish({ ok: false, error: 'Reading the email timed out.' });
+      }, 5000);
+
+      try {
+        window.postMessage({
+          source: 'gem-draft-skeleton-request',
+          requestId,
+        }, '*');
+      } catch (err) {
+        finish({
+          ok: false,
+          error: err && err.message ? err.message : 'Could not read the email.',
+        });
+      }
+    });
+  }
+
+  async function runGetSkeleton() {
+    if (operationInFlight) return;
+
+    const gen = ++skeletonRequestGen;
+    setBusy(true);
+    setSkeletonButtonLabel('Reading the editor…');
+
+    let result;
+    try {
+      result = await requestLiveSkeleton();
+    } catch (err) {
+      result = {
+        ok: false,
+        error: err && err.message ? err.message : 'Could not read the email.',
+      };
+    }
+
+    if (gen !== skeletonRequestGen) return;
+    setBusy(false);
+    if (!result || !result.ok || typeof result.body !== 'string' || !result.body.trim()) {
+      setSkeletonButtonLabel(SKELETON_BUTTON_LABEL);
+      window.gemShowToast &&
+        window.gemShowToast((result && result.error) || 'Could not read the email.', {
+          type: 'error',
+          duration: 4500,
+        });
+      return;
+    }
+    const formatted = formatSkeletonPayload(result.body);
+    const copied = await copyTextToClipboard(formatted);
+    if (!copied) {
+      setSkeletonButtonLabel(SKELETON_BUTTON_LABEL);
+      window.gemShowToast &&
+        window.gemShowToast('Could not copy the email JSON to the clipboard.', {
+          type: 'error',
+          duration: 4500,
+        });
+      return;
+    }
+    showSkeletonCopiedLabel();
+  }
+
   function bindPanelHandlers() {
     const els = getFormElements();
     if (!els || panelHandlersBound) return;
@@ -1197,6 +1566,327 @@ console.log('[Gem] magic-fill-panel.js loaded');
     });
     els.cancelConfirmBtn.addEventListener('click', hideConfirmBox);
     els.clearBtn.addEventListener('click', resetFormState);
+
+    els.panel.querySelectorAll('[data-gem-magic-fill-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        const tabName = tabBtn.getAttribute('data-gem-magic-fill-tab');
+        if (tabName) setActiveMagicFillTab(tabName);
+      });
+    });
+
+    if (els.skeletonBtn) {
+      els.skeletonBtn.addEventListener('click', () => {
+        void runGetSkeleton();
+      });
+    }
+
+    if (els.draftPayloadInput) {
+      els.draftPayloadInput.addEventListener('input', () => {
+        updateDraftPayloadStatus();
+      });
+    }
+    if (els.draftSaveBtn) {
+      els.draftSaveBtn.addEventListener('click', () => {
+        void runDraftPayloadSave();
+      });
+    }
+    if (els.draftUndoBtn) {
+      els.draftUndoBtn.addEventListener('click', () => {
+        void runDraftPayloadUndo();
+      });
+    }
+    updateDraftPayloadStatus();
+    void refreshDraftUndoState();
+  }
+
+  function requestDraftPayloadSave(body) {
+    return new Promise((resolve) => {
+      const requestId = 'gem-draft-fill-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let settled = false;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const onMessage = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.source !== 'gem-draft-fill-save-response' || data.requestId !== requestId) return;
+        finish(data);
+      };
+
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => {
+        finish({ ok: false, error: 'Loading the email timed out.' });
+      }, 30000);
+
+      try {
+        window.postMessage({
+          source: 'gem-draft-fill-save-request',
+          requestId,
+          body,
+        }, '*');
+      } catch (err) {
+        finish({
+          ok: false,
+          error: err && err.message ? err.message : 'Could not send the draft payload.',
+        });
+      }
+    });
+  }
+
+  function requestDraftPayloadUndo() {
+    return new Promise((resolve) => {
+      const requestId = 'gem-draft-undo-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let settled = false;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const onMessage = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.source !== 'gem-draft-fill-undo-response' || data.requestId !== requestId) return;
+        finish(data);
+      };
+
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => {
+        finish({ ok: false, canUndo: draftFillCanUndo, error: 'Restoring the previous email timed out.' });
+      }, 30000);
+
+      try {
+        window.postMessage({
+          source: 'gem-draft-fill-undo-request',
+          requestId,
+        }, '*');
+      } catch (err) {
+        finish({
+          ok: false,
+          canUndo: draftFillCanUndo,
+          error: err && err.message ? err.message : 'Could not restore the previous email.',
+        });
+      }
+    });
+  }
+
+  function refreshDraftUndoState() {
+    return new Promise((resolve) => {
+      const requestId = 'gem-draft-undo-state-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let settled = false;
+
+      const finish = (canUndo) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        setDraftFillCanUndo(canUndo);
+        resolve(canUndo);
+      };
+
+      const onMessage = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.source !== 'gem-draft-fill-undo-state-response' || data.requestId !== requestId) return;
+        finish(!!data.canUndo);
+      };
+
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => finish(draftFillCanUndo), 2000);
+
+      try {
+        window.postMessage({
+          source: 'gem-draft-fill-undo-state-request',
+          requestId,
+        }, '*');
+      } catch (_) {
+        finish(draftFillCanUndo);
+      }
+    });
+  }
+
+  const DRAFT_SAVE_OVERLAY_ID = 'gem-magic-fill-draft-save-overlay';
+
+  function waitMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function waitForPaint() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+  }
+
+  function getDraftSaveOverlay() {
+    return document.getElementById(DRAFT_SAVE_OVERLAY_ID);
+  }
+
+  function closeDraftSaveOverlay() {
+    const overlay = getDraftSaveOverlay();
+    if (!overlay) return;
+    if (typeof window.gemLayerRelease === 'function') window.gemLayerRelease(overlay);
+    overlay.remove();
+  }
+
+  function showDraftSaveOverlay(message) {
+    closeDraftSaveOverlay();
+
+    const overlay = document.createElement('div');
+    overlay.id = DRAFT_SAVE_OVERLAY_ID;
+    overlay.className = 'gem-magic-fill-draft-save-overlay';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'gem-magic-fill-draft-save-overlay-message');
+    overlay.innerHTML = `
+      <div class="gem-magic-fill-draft-save-overlay__card" tabindex="-1">
+        <div class="gem-magic-fill-draft-save-overlay__spinner" data-role="spinner" role="status" aria-label="Working"></div>
+        <p id="gem-magic-fill-draft-save-overlay-message" class="gem-magic-fill-draft-save-overlay__message" data-role="message"></p>
+        <p class="gem-magic-fill-draft-save-overlay__detail" data-role="detail" hidden></p>
+        <button type="button" class="e-btn" data-role="close" hidden>Close</button>
+      </div>
+    `;
+
+    const messageEl = overlay.querySelector('[data-role="message"]');
+    if (messageEl) messageEl.textContent = message;
+
+    const closeBtn = overlay.querySelector('[data-role="close"]');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => {
+        closeDraftSaveOverlay();
+        setBusy(false);
+      });
+    }
+
+    document.body.appendChild(overlay);
+    if (typeof window.gemLayerRaise === 'function') {
+      window.gemLayerRaise(overlay, { tier: 'modal' });
+    }
+    overlay.querySelector('.gem-magic-fill-draft-save-overlay__card')?.focus();
+  }
+
+  function setDraftSaveOverlayMessage(message) {
+    const messageEl = getDraftSaveOverlay()?.querySelector('[data-role="message"]');
+    if (messageEl) messageEl.textContent = message;
+  }
+
+  function setDraftSaveOverlayDetail(message, tone) {
+    const detailEl = getDraftSaveOverlay()?.querySelector('[data-role="detail"]');
+    if (!detailEl) return;
+    detailEl.classList.toggle('gem-magic-fill-draft-save-overlay__detail--warning', tone === 'warning');
+    if (!message) {
+      detailEl.hidden = true;
+      detailEl.textContent = '';
+      return;
+    }
+    detailEl.hidden = false;
+    detailEl.textContent = message;
+  }
+
+  function showDraftSaveOverlayFailure(error) {
+    const overlay = getDraftSaveOverlay();
+    if (!overlay) return;
+    const spinner = overlay.querySelector('[data-role="spinner"]');
+    const closeBtn = overlay.querySelector('[data-role="close"]');
+    if (spinner) spinner.hidden = true;
+    setDraftSaveOverlayMessage(error || 'Could not load the email.');
+    setDraftSaveOverlayDetail('');
+    if (closeBtn) {
+      closeBtn.hidden = false;
+      closeBtn.focus();
+    }
+  }
+
+  async function runDraftPayloadSave() {
+    if (operationInFlight) return;
+
+    const raw = readDraftPayloadText().trim();
+    const validation = validateJsonText(raw);
+    updateDraftPayloadStatus();
+    if (validation.state !== 'valid') {
+      window.gemShowToast &&
+        window.gemShowToast(
+          validation.state === 'empty' ? 'Paste a draft payload first.' : validation.message,
+          { type: 'error', duration: 3500 }
+        );
+      return;
+    }
+
+    setBusy(true);
+    showDraftSaveOverlay('Checking the payload…');
+    await waitForPaint();
+    setDraftSaveOverlayMessage('Loading the email…');
+
+    let result;
+    try {
+      result = await requestDraftPayloadSave(raw);
+    } catch (err) {
+      result = {
+        ok: false,
+        error: err && err.message ? err.message : 'Could not load the email.',
+      };
+    }
+
+    if (!result || !result.ok) {
+      if (result && typeof result.canUndo === 'boolean') setDraftFillCanUndo(result.canUndo);
+      showDraftSaveOverlayFailure((result && result.error) || 'Could not load the email.');
+      setBusy(false);
+      return;
+    }
+
+    setDraftFillCanUndo(true);
+    setDraftSaveOverlayMessage('Email loaded.');
+    const duplicateWarning = duplicateBlockWarning(raw);
+    setDraftSaveOverlayDetail(
+      duplicateWarning
+        ? 'Nothing was saved to Emarsys. ' + duplicateWarning
+        : 'Nothing was saved to Emarsys. Save the campaign when you want to keep it.',
+      duplicateWarning ? 'warning' : ''
+    );
+    await waitMs(duplicateWarning ? 4200 : 1600);
+    closeDraftSaveOverlay();
+    setBusy(false);
+  }
+
+  async function runDraftPayloadUndo() {
+    if (operationInFlight || !draftFillCanUndo) return;
+
+    setBusy(true);
+    showDraftSaveOverlay('Restoring the previous email…');
+    await waitForPaint();
+
+    let result;
+    try {
+      result = await requestDraftPayloadUndo();
+    } catch (err) {
+      result = {
+        ok: false,
+        canUndo: true,
+        error: err && err.message ? err.message : 'Could not restore the previous email.',
+      };
+    }
+
+    if (result && typeof result.canUndo === 'boolean') setDraftFillCanUndo(result.canUndo);
+    if (!result || !result.ok) {
+      showDraftSaveOverlayFailure((result && result.error) || 'Could not restore the previous email.');
+      setBusy(false);
+      return;
+    }
+
+    setDraftFillCanUndo(false);
+    setDraftSaveOverlayMessage('Previous email restored.');
+    setDraftSaveOverlayDetail('Nothing was saved to Emarsys. Save the campaign when you want to keep it.');
+    await waitMs(1600);
+    closeDraftSaveOverlay();
+    setBusy(false);
   }
 
   function deactivateSiblingGemPanels() {
@@ -1220,6 +1910,12 @@ console.log('[Gem] magic-fill-panel.js loaded');
     if (navItemDiv) navItemDiv.classList.add('e-verticalnavitem-active');
 
     hideNonRouterOutletChildren(navContent);
+    unloadEmarsysPanel();
+    setTimeout(() => {
+      if (!isMagicFillActive()) return;
+      const content = document.querySelector('.e-verticalnav__content');
+      if (content) hideNonRouterOutletChildren(content);
+    }, 80);
 
     const existing = navContent.querySelector(PANEL_TAG);
     if (existing) existing.remove();
@@ -1228,14 +1924,13 @@ console.log('[Gem] magic-fill-panel.js loaded');
     panelHandlersBound = false;
     bindPanelHandlers();
     restorePanelStateFromStorage();
-
-    requestAnimationFrame(() => {
-      const els = getFormElements();
-      els?.jsonInput?.focus();
-    });
+    setActiveMagicFillTab('draft');
   }
 
-  function deactivateMagicFillPanel() {
+  function deactivateMagicFillPanel(options) {
+    const restoreHidden = !options || options.restoreHidden !== false;
+    skeletonRequestGen += 1;
+    setSkeletonButtonLabel(SKELETON_BUTTON_LABEL);
     persistPanelState();
 
     const navItem = document.querySelector(`#${TAB_ID} e-verticalnav-item`);
@@ -1249,7 +1944,7 @@ console.log('[Gem] magic-fill-panel.js loaded');
     if (panel) panel.remove();
 
     const navContent = document.querySelector('.e-verticalnav__content');
-    if (navContent) restoreHiddenNavChildren(navContent);
+    if (restoreHidden && navContent) restoreHiddenNavChildren(navContent);
 
     panelHandlersBound = false;
     pendingPlan = null;
@@ -1270,10 +1965,20 @@ console.log('[Gem] magic-fill-panel.js loaded');
     globalTabHandlerBound = true;
     verticalNav.addEventListener('click', (event) => {
       const clickedTab = event.target.closest('cb-vertical-tab');
-      if (!clickedTab) return;
-      if (clickedTab.id === TAB_ID) return;
-      if (isMagicFillActive()) deactivateMagicFillPanel();
-    });
+      if (!clickedTab || clickedTab.id === TAB_ID || !isMagicFillActive()) return;
+      if (clickedTab.id && clickedTab.id.indexOf('gem-') === 0) return;
+
+      const target = hashForEmarsysTab(clickedTab);
+      if (!target) {
+        deactivateMagicFillPanel({ restoreHidden: false });
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      deactivateMagicFillPanel({ restoreHidden: false });
+      navigateToEmarsysPanel(target);
+    }, true);
   }
 
   function addMagicFillTab() {

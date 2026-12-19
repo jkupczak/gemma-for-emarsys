@@ -680,14 +680,14 @@ html.gem-focus-layout .gem-iframe-wrapper {
 }
 html.gem-focus-layout\:full .gem-iframe-wrapper {
     border-radius: 4px !important;
-    border: none !important;
+    html.gem-focus-layout\:full .gem-iframe-wrapper
     height: 100% !important;
 }
 
 html.gem-focus-layout cb-campaign-preview {
     border-right: 1px solid var(--token-border-default) !important;
     & cb-content-preview {
-        padding:8px;
+        padding:10px 6px 10px 10px;
        & .e-contentblocks-preview {
             border-radius: 4px;
             overflow: hidden;
@@ -697,7 +697,7 @@ html.gem-focus-layout cb-campaign-preview {
 
 html.gem-focus-layout #gem-mobile-frame {
     margin: 0 !important;
-    padding:8px;
+    padding:10px;
     background: var(--token-box-default-background);
 }
 

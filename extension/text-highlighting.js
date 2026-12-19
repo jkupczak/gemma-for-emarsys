@@ -98,7 +98,11 @@ function loadHighlightConfig() {
     }
 
     // Now get the enableHighlighting setting
-    chrome.storage.sync.get({ enableHighlighting: true }, (settings) => {
+    chrome.storage.sync.get({
+      enableHighlighting: true,
+      gemKeywordHighlightOverlayActive: true,
+    }, (settings) => {
+      previewKeywordOverlayActive = settings.gemKeywordHighlightOverlayActive !== false;
       // Update global PLACEHOLDERS
       PLACEHOLDERS = Object.entries(highlightTerms)
         .map(([term, termData]) => {
@@ -138,6 +142,20 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
         initializeHighlighting();
       } else {
         disableHighlighting();
+      }
+      if (typeof window.gemSyncKeywordHighlightPreviewButton === 'function') {
+        window.gemSyncKeywordHighlightPreviewButton();
+      }
+      return;
+    }
+
+    if (changes.gemKeywordHighlightOverlayActive) {
+      previewKeywordOverlayActive = changes.gemKeywordHighlightOverlayActive.newValue !== false;
+      if (highlightFeatureEnabled) {
+        updateIframeKeywordHighlightState();
+      }
+      if (typeof window.gemSyncKeywordHighlightPreviewButton === 'function') {
+        window.gemSyncKeywordHighlightPreviewButton();
       }
       return;
     }
@@ -190,7 +208,33 @@ let preheaderValueHookTarget = null;
 let lastPreheaderLanguageValue = null;
 let currentPreheaderTextarea = null;
 let textHighlightsPaused = false;
+let highlightFeatureEnabled = false;
+let previewKeywordOverlayActive = true;
 let iframeHighlightsActive = false;
+
+function updateIframeKeywordHighlightState() {
+  const nextActive = highlightFeatureEnabled && previewKeywordOverlayActive;
+  if (nextActive === iframeHighlightsActive) {
+    if (window.gemPreviewOverlayScheduler) {
+      window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+    }
+    return;
+  }
+  iframeHighlightsActive = nextActive;
+  if (window.gemPreviewOverlayScheduler) {
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+  }
+  if (!iframeHighlightsActive) {
+    clearIframeOverlays();
+    return;
+  }
+  const iframe =
+    window.gemPreviewOverlayScheduler &&
+    window.gemPreviewOverlayScheduler.getCurrentIframe();
+  if (iframe && iframe.isConnected) {
+    highlightMatchesInIframe(iframe);
+  }
+}
 let pageViewportHandler = null;
 let preheaderScrollRaf = null;
 let preheaderEditWatchInstalled = false;
@@ -1336,10 +1380,8 @@ function isGemElement(el) {
 
 // Initialize highlighting functionality
 function initializeHighlighting() {
-  iframeHighlightsActive = true;
-  if (window.gemPreviewOverlayScheduler) {
-    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
-  }
+  highlightFeatureEnabled = true;
+  updateIframeKeywordHighlightState();
   attachPageViewportListeners();
   installPreheaderEditWatch();
   watchPreheaderLanguageChanges();
@@ -1348,6 +1390,7 @@ function initializeHighlighting() {
 
 // Disable highlighting functionality
 function disableHighlighting() {
+  highlightFeatureEnabled = false;
   iframeHighlightsActive = false;
   if (window.gemPreviewOverlayScheduler) {
     window.gemPreviewOverlayScheduler.notifyActiveStateChanged();

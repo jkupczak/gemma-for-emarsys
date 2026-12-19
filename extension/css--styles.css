@@ -1754,7 +1754,62 @@ cb-available-block-list .e-card-auto_height .e-card__content {
 
 /* Content block toolbar */
 .e-contentblocks-toolbar {
-    background: color-mix(in srgb, var(--token-overlay-dark) 80%, transparent) !important;
+    background: color-mix(in srgb, var(--token-overlay-dark) 90%, transparent) !important;
+}
+
+.toolbar.e-contentblocks-toolbar {
+    display: grid !important;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+        "title icons"
+        "actions actions";
+    align-items: center;
+    width: max-content;
+}
+
+.toolbar.e-contentblocks-toolbar:has(> .gem-contentblocks-toolbar__icons) {
+    column-gap: 12px;
+}
+
+.toolbar.e-contentblocks-toolbar::before,
+.toolbar.e-contentblocks-toolbar::after {
+    content: none !important;
+    display: none !important;
+}
+
+.toolbar.e-contentblocks-toolbar > .e-contentblocks-toolbar__title {
+    grid-area: title;
+    min-width: 0;
+    white-space: nowrap;
+    text-align: left;
+    padding: 0 0 2px 10px;
+    font-weight: bold;
+}
+
+[x-placement="bottom-end"] {
+    border-radius: 2px 2px 10px 10px;
+    overflow: hidden
+}
+[x-placement="top-end"] {
+    border-radius: 10px 10px 2px 2px;
+    overflow: hidden
+}
+
+.toolbar.e-contentblocks-toolbar > .gem-contentblocks-toolbar__icons {
+    grid-area: icons;
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    background: color-mix(in srgb, var(--token-button-highlight-background) 90%, transparent) !important;
+    border-radius: 6px;
+}
+
+.toolbar.e-contentblocks-toolbar > .e-contentblocks-toolbar__actions {
+    grid-area: actions;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    float: none;
 }
 
 /*

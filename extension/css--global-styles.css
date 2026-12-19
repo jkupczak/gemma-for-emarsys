@@ -774,6 +774,117 @@ span.gem-e-icon {
     margin-bottom: 4px;
 }
 
+.gem-recent-campaigns-panel .gem-recent-campaign-group-header--with-sort {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    position: relative;
+    z-index: 4;
+    opacity: 1;
+}
+
+.gem-recent-campaigns-panel
+    .gem-recent-campaign-group--open
+    > .gem-recent-campaign-group-list {
+    position: relative;
+    z-index: 0;
+}
+
+.gem-recent-campaigns-panel
+    .gem-recent-campaign-group-header--with-sort:has(.gem-recent-open-sort-menu:not([hidden])) {
+    z-index: 200;
+}
+
+.gem-recent-open-sort-wrap {
+    position: relative;
+    z-index: 1;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.gem-recent-open-sort-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(280px, 52vw);
+    padding: 0 10px 0 12px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid var(--token-box-default-border);
+    background: #fff;
+    background: linear-gradient(var(--token-box-default-background, #fff), var(--token-box-default-background, #fff)), #fff;
+    color: var(--token-font-default);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.gem-recent-open-sort-chip:hover,
+.gem-recent-open-sort-chip[aria-expanded="true"] {
+    border-color: var(--token-blue-600, #2563eb);
+}
+
+.gem-recent-open-sort-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gem-recent-open-sort-chip-caret {
+    font-size: 11px;
+    opacity: 0.75;
+    flex-shrink: 0;
+    line-height: 1;
+}
+
+.gem-recent-open-sort-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 1;
+    min-width: 220px;
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--token-box-default-border);
+    background: #fff;
+    background: linear-gradient(var(--token-box-default-background, #fff), var(--token-box-default-background, #fff)), #fff;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.gem-recent-open-sort-menu[hidden] {
+    display: none !important;
+}
+
+.gem-recent-open-sort-option {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 6px;
+    background: #fff;
+    background: linear-gradient(var(--token-box-default-background, #fff), var(--token-box-default-background, #fff)), #fff;
+    color: var(--token-box-default-text, #333);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.gem-recent-open-sort-option:hover,
+.gem-recent-open-sort-option--active,
+.gem-recent-open-sort-option--active:hover {
+    background: var(--token-blue-200);
+    color: var(--token-box-default-text, #333);
+}
+
 .gem-recent-campaigns-panel .gem-recent-campaign-active-tab-chip {
     display: inline-flex;
     align-items: center;
@@ -802,6 +913,24 @@ span.gem-e-icon {
     font-size: 16px;
     font-weight: bold;
     opacity: 0.8;
+}
+
+.gem-recent-campaigns-panel .gem-recent-campaign-group-header--with-sort {
+    opacity: 1;
+}
+
+.gem-recent-campaigns-panel .gem-recent-campaign-group-header-title {
+    font-size: 16px;
+    font-weight: bold;
+    line-height: 1.25;
+    flex: 1;
+    min-width: 0;
+}
+
+.gem-recent-campaigns-panel .gem-recent-campaign-group--pinned > .gem-recent-campaign-row,
+.gem-recent-campaigns-panel .gem-recent-campaign-group--other > .gem-recent-campaign-row {
+    position: relative;
+    z-index: 0;
 }
 
 .gem-recent-campaigns-panel .gem-recent-campaign-group--other {
@@ -956,7 +1085,7 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     opacity: 1;
 }
 
-.gem-recent-campaigns-panel .gem-recent-campaign-group--active-tab .gem-recent-campaign-lang-chip {
+.gem-recent-campaigns-panel .gem-recent-campaign-row--active-tab .gem-recent-campaign-lang-chip {
     background: rgba(0 0 0 / 0.25);
 }
 
@@ -1648,18 +1777,38 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     transform: translateX(0);
 }
 
-.gem-recent-campaigns-active-tab-slot:empty {
-    padding: 0;
-}
-
-.gem-recent-campaigns-panel .gem-recent-campaign-group--active-tab {
-    border-radius: 9px;
+.gem-recent-campaigns-panel .gem-recent-campaign-row--active-tab {
+    border-radius: 6px;
     background: var(--token-blue-200);
+    padding: 8px 10px;
+    margin-top: 6px;
+    margin-bottom: 6px;
+    border-top: 0 !important;
 }
 
-.gem-recent-campaigns-panel .gem-recent-campaign-group--active-tab .gem-recent-campaign-title-link {
+.gem-recent-campaigns-panel .gem-recent-campaign-group-list > .gem-recent-campaign-row--active-tab:first-child {
+    margin-top: 0;
+}
+
+.gem-recent-campaigns-panel
+    .gem-recent-campaign-group-list
+    > .gem-recent-campaign-row
+    + .gem-recent-campaign-row--active-tab,
+.gem-recent-campaigns-panel
+    .gem-recent-campaign-group-list
+    > .gem-recent-campaign-row--active-tab
+    + .gem-recent-campaign-row {
+    border-top: 0 !important;
+}
+
+.gem-recent-campaigns-panel .gem-recent-campaign-row--active-tab .gem-recent-campaign-title-link {
     cursor: default;
     pointer-events: none;
+}
+
+.gem-recent-campaigns-panel .gem-recent-campaign-row--active-tab .gem-recent-campaign-active-tab-chip {
+    margin-bottom: 2px;
+    align-self: flex-start;
 }
 
 .gem-recent-campaigns-panel .gem-recent-campaign-group--open {
@@ -1672,7 +1821,6 @@ color-mix(in srgb, var(--token-gray-100, #dbeafe) 25%, transparent);
     background: color-mix(in srgb, var(--token-gray-100, #dbeafe) 50%, transparent);
 }
 
-.gem-recent-campaigns-panel .gem-recent-campaign-group--active-tab,
 .gem-recent-campaigns-panel .gem-recent-campaign-group--open,
 .gem-recent-campaigns-panel .gem-recent-campaign-group--pinned,
 .gem-recent-campaigns-panel .gem-recent-campaign-group--other {

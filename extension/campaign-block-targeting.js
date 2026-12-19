@@ -861,7 +861,9 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
   } catch (_) {}
 
   function injectToolbarButton() {
-    if (document.getElementById('blockTargetingPreviewButton')) return;
+    const existing = document.getElementById('blockTargetingPreviewButton');
+    if (existing && existing.isConnected) return;
+    toolbarButtonEl = null;
 
     const anchor = document.querySelector(ANCHOR_SELECTOR);
     if (!anchor) return;
@@ -903,16 +905,14 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
   }
 
   function waitForToolbarButtonSlot() {
-    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
-      injectToolbarButton();
+    if (typeof window.gemWatchCampaignPreviewToolbarButton === 'function') {
+      window.gemWatchCampaignPreviewToolbarButton('blockTargetingPreviewButton', injectToolbarButton);
       return;
     }
 
-    window.gemDomWatchSubscribe(function () {
-      if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
-        injectToolbarButton();
-      }
-    });
+    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
+      injectToolbarButton();
+    }
   }
 
   function resetContainerObserver() {

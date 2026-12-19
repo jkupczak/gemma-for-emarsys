@@ -21,6 +21,8 @@
   height: 14px;
   padding: 0 3px;
   box-sizing: border-box;
+  transform-origin: top left;
+  transform: scalex(0.75) translate(5px, 2px);
   font-size: 11px;
   line-height: 1;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -31,7 +33,6 @@
   border-radius: 3px;
   pointer-events: none;
   box-shadow: 0 1px 2px rgba(190, 24, 93, 0.14);
-  transform: translate(-1px, -1px);
 }
 
 .gem-text-hint-nbsp {
@@ -101,7 +102,9 @@
   }
 
   function injectButton() {
-    if (document.getElementById('textHintsPreviewButton')) return;
+    const existing = document.getElementById('textHintsPreviewButton');
+    if (existing && existing.isConnected) return;
+    buttonEl = null;
 
     const anchor = document.querySelector(ANCHOR_SELECTOR);
     if (!anchor) return;
@@ -142,15 +145,13 @@
   }
 
   function waitForButtonGroup() {
-    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
-      injectButton();
+    if (typeof window.gemWatchCampaignPreviewToolbarButton === 'function') {
+      window.gemWatchCampaignPreviewToolbarButton('textHintsPreviewButton', injectButton);
       return;
     }
 
-    if (typeof window.gemDomWatchWaitFor === 'function') {
-      window.gemDomWatchWaitFor(BUTTON_GROUP_SELECTOR, function () {
-        if (document.querySelector(ANCHOR_SELECTOR)) injectButton();
-      });
+    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
+      injectButton();
     }
   }
 

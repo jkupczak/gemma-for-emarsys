@@ -1,0 +1,10 @@
+Context	ES	FR
+Subject line aim for 50 char	New subject ES	New subject FR
+Preview Text recommended 200 char	New preview ES	New preview FR
+Header	Welcome ES	Welcome FR
+Body	"Hello {{ contact.1 }},
+
+New body paragraph ES."	"Bonjour {{ contact.1 }},
+
+Nouveau corps FR."
+CTA max 25 char	Save ES	Save FR

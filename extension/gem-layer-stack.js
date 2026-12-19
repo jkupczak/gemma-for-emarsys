@@ -25,6 +25,7 @@
       "#gem-keyboard-shortcuts-modal",
       "#gem-welcome-modal",
       "#gem-campaign-duplicate-dialog",
+      "#gem-magic-fill-draft-save-overlay",
       "#gem-stale-tab-modal",
       "#gem-duplicate-tab-activation-modal",
       "#gem-duplicate-tab-save-modal",
@@ -71,6 +72,10 @@
 
       if (id === "gem-campaign-duplicate-dialog") {
         if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+      }
+
+      if (id === "gem-magic-fill-draft-save-overlay") {
+        return !el.hidden && el.getAttribute("aria-hidden") !== "true";
       }
 
       if (el.dataset && el.dataset.gemLayerRaised === "1") return true;

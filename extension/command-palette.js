@@ -30,6 +30,7 @@ console.log('[Gem] command-palette.js loaded');
     { id: 'campaign:highlight-links', label: 'Highlight Links', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-alt-text', label: 'Highlight ALT Text', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:text-hints', label: 'Toggle Text Hints', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
+    { id: 'campaign:highlight-keywords', label: 'Highlight Keywords', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-targeting', label: 'Highlight Visibility', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:highlight-editables', label: 'Highlight Editables', sectionId: 'campaign-editor', sectionTitle: 'Campaign Editor' },
     { id: 'campaign:send-a-test', label: 'Send a Test', sectionId: 'campaign-collaborate', sectionTitle: 'QA' },

@@ -1,0 +1,41 @@
+{
+  "campaign": {
+    "_id": "6aaaaaaaaaaaaaaaaaaaaaaa",
+    "suite_campaign_id": 1,
+    "customer_id": 1,
+    "master_locale": "en-US",
+    "contents": {
+      "en-US": {
+        "email_basics": {
+          "subject": "Old subject",
+          "preheader": "Old preview",
+          "fromemail": "hello@example.com",
+          "fromname": "Brand"
+        },
+        "blocks": [
+          {
+            "_id": "block-header-001",
+            "template": "tpl-header",
+            "content": {
+              "h1": {
+                "value": "<span style=\"font-size: 40px\"><strong>Old headline</strong></span>"
+              }
+            }
+          },
+          {
+            "_id": "block-body-001",
+            "template": "tpl-body",
+            "content": {
+              "copy": {
+                "value": "Old body with {{ contact.1 }} token."
+              },
+              "article_CTAText": {
+                "value": "Old CTA"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

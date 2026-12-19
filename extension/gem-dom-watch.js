@@ -199,5 +199,39 @@
         );
       });
     };
+
+    const GEM_PREVIEW_TOOLBAR_GROUP_SEL = "cb-campaign-preview .e-buttongroup";
+    const GEM_PREVIEW_TOOLBAR_ANCHOR_SEL = "cb-highlight-editables-switch";
+
+    /**
+     * Re-inject a campaign preview toolbar control when Emarsys rebuilds the header
+     * (e.g. Live Editor ↔ Inbox Preview). Calls injectFn while anchor + group exist
+     * and buttonId is missing or detached.
+     * @returns {function(): void} unsubscribe
+     */
+    window.gemWatchCampaignPreviewToolbarButton = function gemWatchCampaignPreviewToolbarButton(
+      buttonId,
+      injectFn
+    ) {
+      if (!buttonId || typeof injectFn !== "function") return function () {};
+
+      function tryInject() {
+        const existing = document.getElementById(buttonId);
+        if (existing && existing.isConnected) return;
+        if (!document.querySelector(GEM_PREVIEW_TOOLBAR_ANCHOR_SEL)) return;
+        if (!document.querySelector(GEM_PREVIEW_TOOLBAR_GROUP_SEL)) return;
+        injectFn();
+      }
+
+      tryInject();
+
+      if (typeof window.gemDomWatchSubscribe === "function") {
+        return window.gemDomWatchSubscribe(tryInject);
+      }
+      if (typeof window.gemDomWatchWaitFor === "function") {
+        return window.gemDomWatchWaitFor(GEM_PREVIEW_TOOLBAR_GROUP_SEL, tryInject);
+      }
+      return function () {};
+    };
   } catch (_) {}
 })();

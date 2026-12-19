@@ -476,11 +476,17 @@ function syncCompactEmailToolsFeatureMenuItems() {
   );
 
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-mobile-preview-toggle]'));
+  applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-keyword-highlight-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-link-highlight-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-text-hints-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-alt-text-preview-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-targeting-preview-toggle]'));
   applyCompactEmailToolsInboxBlockedMenuItem(menu.querySelector('[data-gem-highlight-editables-toggle]'));
+
+  setCompactEmailToolsMenuItemIndicator(
+    menu.querySelector('[data-gem-keyword-highlight-toggle]'),
+    typeof window.gemIsKeywordHighlightPreviewActive === 'function' && window.gemIsKeywordHighlightPreviewActive()
+  );
 
   setCompactEmailToolsMenuItemIndicator(
     menu.querySelector('[data-gem-link-highlight-toggle]'),
@@ -962,6 +968,14 @@ window.gemRunCampaignMenuCommand = function gemRunCampaignMenuCommand(commandId)
       }
       syncCompactEmailToolsFeatureMenuItems();
       return true;
+    case 'campaign:highlight-keywords':
+      if (isCompactEmailToolsInboxBlocked()) return false;
+      if (typeof window.gemToggleKeywordHighlightPreview === 'function') {
+        window.gemToggleKeywordHighlightPreview();
+      }
+      syncCompactEmailToolsFeatureMenuItems();
+      return true;
+
     case 'campaign:text-hints':
       if (isCompactEmailToolsInboxBlocked()) return false;
       if (typeof window.gemToggleTextHintsPreview === 'function') {
@@ -1662,6 +1676,21 @@ function setupCompactEmailToolsOverflowMenu(dropdownContainer) {
     syncCompactEmailToolsFeatureMenuItems();
   });
 
+  const keywordHighlightItem = makeCompactEmailToolsToggleMenuItem('Highlight Keywords', {
+    withIndicator: true,
+    indicatorOnLeft: true,
+    dataAttr: 'data-gem-keyword-highlight-toggle'
+  });
+  markCompactEmailToolsMenuItemDimWhenIdle(keywordHighlightItem);
+  keywordHighlightItem.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isCompactEmailToolsInboxBlocked()) return;
+    if (typeof window.gemToggleKeywordHighlightPreview === 'function') {
+      window.gemToggleKeywordHighlightPreview();
+    }
+    syncCompactEmailToolsFeatureMenuItems();
+  });
+
   const linkHighlightItem = makeCompactEmailToolsToggleMenuItem('Highlight Links', {
     withIndicator: true,
     indicatorOnLeft: true,
@@ -1784,6 +1813,9 @@ function setupCompactEmailToolsOverflowMenu(dropdownContainer) {
   previewSectionDivider.className = 'gem-campaign-menu-divider';
   previewSectionDivider.setAttribute('role', 'separator');
 
+  previewColumn.appendChild(standardEditorItem);
+  previewColumn.appendChild(focusEditorItem);
+  previewColumn.appendChild(editorModeDivider);
   previewColumn.appendChild(livePreviewItem);
   previewColumn.appendChild(inboxPreviewItem);
   previewColumn.appendChild(previewSectionDivider);
@@ -1792,11 +1824,9 @@ function setupCompactEmailToolsOverflowMenu(dropdownContainer) {
   previewColumn.appendChild(reviewScriptsItem);
   previewColumn.appendChild(comparePreviewsItem);
 
-  featuresColumn.appendChild(standardEditorItem);
-  featuresColumn.appendChild(focusEditorItem);
-  featuresColumn.appendChild(editorModeDivider);
   featuresColumn.appendChild(mobilePreviewItem);
   featuresColumn.appendChild(textHintsItem);
+  featuresColumn.appendChild(keywordHighlightItem);
   featuresColumn.appendChild(linkHighlightItem);
   featuresColumn.appendChild(altTextPreviewItem);
   featuresColumn.appendChild(targetingPreviewItem);

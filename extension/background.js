@@ -11,6 +11,7 @@ let recentCampaignOpenTabsCache = {
   openCampaignUrls: {},
   openCampaignKeys: {},
   tabsByCampaignId: {},
+  orderedTabIds: [],
 };
 /** @type {Record<string, boolean>} tab id string -> unsaved draft state */
 let recentCampaignUnsavedByTabId = {};
@@ -800,6 +801,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const openCampaignUrls = { ...(recentCampaignOpenTabsCache.openCampaignUrls || {}) };
     const openCampaignKeys = { ...(recentCampaignOpenTabsCache.openCampaignKeys || {}) };
     const tabsByCampaignId = { ...(recentCampaignOpenTabsCache.tabsByCampaignId || {}) };
+    const orderedTabIds = Array.isArray(recentCampaignOpenTabsCache.orderedTabIds)
+      ? recentCampaignOpenTabsCache.orderedTabIds.slice()
+      : [];
     const tabIdSet = new Set();
     Object.values(byCampaignId).forEach((tid) => {
       if (tid != null) tabIdSet.add(tid);
@@ -834,6 +838,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         openCampaignUrls,
         openCampaignKeys,
         tabsByCampaignId,
+        orderedTabIds,
         tabUnsaved
       });
       return;
@@ -849,6 +854,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         openCampaignUrls,
         openCampaignKeys,
         tabsByCampaignId,
+        orderedTabIds,
         tabUnsaved
       });
     });
@@ -1566,6 +1572,7 @@ function refreshRecentCampaignOpenTabsCache() {
       const openCampaignUrls = {};
       const openCampaignKeys = {};
       const tabsByCampaignId = {};
+      const campaignTabs = [];
       (Array.isArray(tabs) ? tabs : []).forEach((tab) => {
         const tabUrl = String(tab && tab.url ? tab.url : '');
         if (!tabUrl || !/https?:\/\/([^/]+\.)?emarsys\.net\//i.test(tabUrl)) return;
@@ -1575,6 +1582,9 @@ function refreshRecentCampaignOpenTabsCache() {
         if (tab.id == null) return;
         if (tabUrl) tabUrlByTabId[String(tab.id)] = tabUrl;
         updateCampaignTabTenure(tab.id, tabUrl);
+        const hasCampaign =
+          !!id || !!normalizedUrl || !!matchKey;
+        if (hasCampaign) campaignTabs.push(tab);
         if (id) {
           if (!tabsByCampaignId[id]) tabsByCampaignId[id] = [];
           if (!tabsByCampaignId[id].includes(tab.id)) tabsByCampaignId[id].push(tab.id);
@@ -1583,7 +1593,18 @@ function refreshRecentCampaignOpenTabsCache() {
         if (normalizedUrl) openCampaignUrls[normalizedUrl] = tab.id;
         if (matchKey) openCampaignKeys[matchKey] = tab.id;
       });
-      const next = { byCampaignId, openCampaignUrls, openCampaignKeys, tabsByCampaignId };
+      campaignTabs.sort((a, b) => {
+        const wa = Number.isFinite(a.windowId) ? a.windowId : 0;
+        const wb = Number.isFinite(b.windowId) ? b.windowId : 0;
+        if (wa !== wb) return wa - wb;
+        const ia = Number.isFinite(a.index) ? a.index : 0;
+        const ib = Number.isFinite(b.index) ? b.index : 0;
+        return ia - ib;
+      });
+      const orderedTabIds = campaignTabs
+        .map((tab) => tab.id)
+        .filter((tid) => tid != null);
+      const next = { byCampaignId, openCampaignUrls, openCampaignKeys, tabsByCampaignId, orderedTabIds };
       const prev = JSON.stringify(recentCampaignOpenTabsCache || {});
       const curr = JSON.stringify(next);
       recentCampaignOpenTabsCache = next;

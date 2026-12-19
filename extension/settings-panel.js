@@ -23,6 +23,8 @@ const GEM_CUSTOM_PASTE_ALLOW_STRIKE_KEY = "gemCustomPasteAllowStrikethrough";
 const GEM_CUSTOM_PASTE_ALLOW_UNDERLINE_KEY = "gemCustomPasteAllowUnderline";
 const GEM_CUSTOM_PASTE_ALLOW_SUP_KEY = "gemCustomPasteAllowSuperscript";
 const GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY = "gemCustomPasteAllowAnchor";
+const GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY = "gemCustomPasteConvertMarkdown";
+const GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY = "gemCustomPasteConvertTextUrls";
 const GEM_EMAIL_CAMPAIGN_LIST_LOAD_ALL_KEY = "gemEmailCampaignListLoadAll";
 const GEM_EMAIL_CAMPAIGN_LIST_OVERFLOW_TOGGLES_KEY = "gemEmailCampaignListOverflowToggles";
 const GEM_EMAIL_CAMPAIGN_LIST_OVERFLOW_TOGGLES_DEFAULT = {
@@ -855,6 +857,128 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     });
   }
 
+  let gemSettingsFloatingTipEl = null;
+  let gemSettingsFloatingTipAnchor = null;
+  let gemSettingsFloatingTipPinned = false;
+
+  function getGemSettingsFloatingTipEl() {
+    if (gemSettingsFloatingTipEl && gemSettingsFloatingTipEl.isConnected) {
+      return gemSettingsFloatingTipEl;
+    }
+    gemSettingsFloatingTipEl = document.createElement("div");
+    gemSettingsFloatingTipEl.id = "gem-settings-floating-tip";
+    gemSettingsFloatingTipEl.className = "gem-settings-floating-tip";
+    gemSettingsFloatingTipEl.setAttribute("role", "tooltip");
+    gemSettingsFloatingTipEl.hidden = true;
+    document.body.appendChild(gemSettingsFloatingTipEl);
+    return gemSettingsFloatingTipEl;
+  }
+
+  function positionGemSettingsFloatingTip(anchor, tipEl) {
+    if (!anchor || !tipEl) return;
+    const margin = 8;
+    const rect = anchor.getBoundingClientRect();
+    tipEl.style.left = "0px";
+    tipEl.style.top = "0px";
+    tipEl.hidden = false;
+    const tipRect = tipEl.getBoundingClientRect();
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    let top = rect.top - tipRect.height - margin;
+    if (top < margin) {
+      top = rect.bottom + margin;
+    }
+    left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
+    top = Math.max(margin, Math.min(top, window.innerHeight - tipRect.height - margin));
+    tipEl.style.left = `${Math.round(left)}px`;
+    tipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function showGemSettingsFloatingTip(anchor, { pin = false } = {}) {
+    const text = anchor?.getAttribute?.("data-gem-settings-tip");
+    if (!text) return;
+    const tipEl = getGemSettingsFloatingTipEl();
+    tipEl.textContent = text;
+    gemSettingsFloatingTipAnchor = anchor;
+    gemSettingsFloatingTipPinned = !!pin;
+    anchor.setAttribute("aria-expanded", "true");
+    positionGemSettingsFloatingTip(anchor, tipEl);
+    tipEl.classList.add("gem-settings-floating-tip--visible");
+    tipEl.hidden = false;
+  }
+
+  function hideGemSettingsFloatingTip({ force = false } = {}) {
+    if (!force && gemSettingsFloatingTipPinned) return;
+    const tipEl = gemSettingsFloatingTipEl;
+    if (gemSettingsFloatingTipAnchor) {
+      gemSettingsFloatingTipAnchor.setAttribute("aria-expanded", "false");
+    }
+    gemSettingsFloatingTipAnchor = null;
+    gemSettingsFloatingTipPinned = false;
+    if (!tipEl) return;
+    tipEl.classList.remove("gem-settings-floating-tip--visible");
+    tipEl.hidden = true;
+  }
+
+  function bindGemSettingsFloatingTips(panel) {
+    if (!panel || panel.dataset.gemSettingsTipsBound === "true") return;
+    panel.dataset.gemSettingsTipsBound = "true";
+
+    panel.addEventListener(
+      "pointerenter",
+      (e) => {
+        const btn = e.target.closest?.("[data-gem-settings-tip]");
+        if (!btn || !panel.contains(btn)) return;
+        showGemSettingsFloatingTip(btn, { pin: false });
+      },
+      true
+    );
+
+    panel.addEventListener(
+      "pointerleave",
+      (e) => {
+        const btn = e.target.closest?.("[data-gem-settings-tip]");
+        if (!btn || !panel.contains(btn)) return;
+        if (gemSettingsFloatingTipPinned) return;
+        const rel = e.relatedTarget;
+        if (rel && (btn.contains(rel) || gemSettingsFloatingTipEl?.contains(rel))) return;
+        hideGemSettingsFloatingTip();
+      },
+      true
+    );
+
+    panel.addEventListener("click", (e) => {
+      const btn = e.target.closest?.("[data-gem-settings-tip]");
+      if (!btn || !panel.contains(btn)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (gemSettingsFloatingTipPinned && gemSettingsFloatingTipAnchor === btn) {
+        hideGemSettingsFloatingTip({ force: true });
+        return;
+      }
+      showGemSettingsFloatingTip(btn, { pin: true });
+    });
+
+    panel.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") hideGemSettingsFloatingTip({ force: true });
+    });
+
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (gemSettingsFloatingTipAnchor && gemSettingsFloatingTipEl && !gemSettingsFloatingTipEl.hidden) {
+          positionGemSettingsFloatingTip(gemSettingsFloatingTipAnchor, gemSettingsFloatingTipEl);
+        }
+      },
+      true
+    );
+
+    window.addEventListener("resize", () => {
+      if (gemSettingsFloatingTipAnchor && gemSettingsFloatingTipEl && !gemSettingsFloatingTipEl.hidden) {
+        positionGemSettingsFloatingTip(gemSettingsFloatingTipAnchor, gemSettingsFloatingTipEl);
+      }
+    });
+  }
+
   // ------------------------------------------------------------
   // Create panel structure
   // ------------------------------------------------------------
@@ -1323,6 +1447,29 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
             <div class="gem-setting-group">
 
               <div class="gem-e-switch-wrapper">
+                <span class="gem-setting-switch-label">
+                  <label for="opt-custom-paste-markdown">Convert Markdown in pasted content</label>
+                  <button
+                    type="button"
+                    class="gem-settings-markdown-help-btn"
+                    data-gem-settings-tip="Supported in plain-text paste: **bold**, ~~strikethrough~~, [text](url), and (hyperlink: url). Blank lines become paragraph breaks; single line breaks become line breaks. Asterisks for italic are left as plain text."
+                    aria-label="Supported markdown when pasting plain text"
+                    aria-expanded="false"
+                  >?</button>
+                </span>
+                <div class="gem-e-switch--fat e-switch">
+                  <input type="checkbox" class="e-switch__input" id="opt-custom-paste-markdown" checked>
+                  <label class="e-switch__toggle" for="opt-custom-paste-markdown"></label>
+                </div>
+              </div>
+              <div class="gem-e-switch-wrapper">
+                <label for="opt-custom-paste-text-urls">Convert text URLs into links</label>
+                <div class="gem-e-switch--fat e-switch">
+                  <input type="checkbox" class="e-switch__input" id="opt-custom-paste-text-urls" checked>
+                  <label class="e-switch__toggle" for="opt-custom-paste-text-urls"></label>
+                </div>
+              </div>
+              <div class="gem-e-switch-wrapper">
                 <label for="opt-custom-paste-bold">Allow bold formatting to be pasted</label>
                 <div class="gem-e-switch--fat e-switch">
                   <input type="checkbox" class="e-switch__input" id="opt-custom-paste-bold" checked>
@@ -1643,6 +1790,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     `;
 
     document.body.appendChild(panelEl);
+    bindGemSettingsFloatingTips(panelEl);
     syncThemeSwatchUI(document.getElementById("opt-theme-mode")?.value || "gemma-amethyst");
 
     // Close button
@@ -1925,6 +2073,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         [GEM_CUSTOM_PASTE_ALLOW_UNDERLINE_KEY]: true,
         [GEM_CUSTOM_PASTE_ALLOW_SUP_KEY]: true,
         [GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY]: true,
+        [GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY]: true,
+        [GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY]: true,
         [GEM_RECENTLY_SEEN_IMAGES_MAX_KEY]: 300,
         [GEM_EMAIL_CAMPAIGN_LIST_LOAD_ALL_KEY]: false,
         [GEM_EMAIL_CAMPAIGN_LIST_OVERFLOW_TOGGLES_KEY]: GEM_EMAIL_CAMPAIGN_LIST_OVERFLOW_TOGGLES_DEFAULT,
@@ -1998,6 +2148,12 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           settings[GEM_CUSTOM_PASTE_ALLOW_SUP_KEY] !== false;
         document.getElementById("opt-custom-paste-anchor").checked =
           settings[GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY] !== false;
+        const mdPasteEl = document.getElementById("opt-custom-paste-markdown");
+        if (mdPasteEl) mdPasteEl.checked = settings[GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY] !== false;
+        const textUrlsPasteEl = document.getElementById("opt-custom-paste-text-urls");
+        if (textUrlsPasteEl) {
+          textUrlsPasteEl.checked = settings[GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY] !== false;
+        }
 
         // Apply enable/disable state for Paste Behavior controls after values are loaded
         syncPasteBehaviorUI({ fromLoad: true });
@@ -2236,6 +2392,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
               document.getElementById("opt-custom-paste-sup")?.checked ?? true,
             [GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY]:
               document.getElementById("opt-custom-paste-anchor")?.checked ?? true,
+            [GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY]:
+              document.getElementById("opt-custom-paste-markdown")?.checked ?? true,
+            [GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY]:
+              document.getElementById("opt-custom-paste-text-urls")?.checked ?? true,
             [GEM_RECENTLY_SEEN_IMAGES_MAX_KEY]:
               normalizeRecentlySeenMax(document.getElementById("opt-recently-seen-max")?.value),
             enableHighlighting:
@@ -2469,6 +2629,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       "opt-custom-paste-underline",
       "opt-custom-paste-sup",
       "opt-custom-paste-anchor",
+      "opt-custom-paste-markdown",
+      "opt-custom-paste-text-urls",
       "opt-link-highlight-preview-enabled",
       "opt-link-highlight-show-urls",
       "opt-text-hints-preview-enabled",
@@ -2561,7 +2723,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       "opt-custom-paste-strike",
       "opt-custom-paste-underline",
       "opt-custom-paste-sup",
-      "opt-custom-paste-anchor"
+      "opt-custom-paste-anchor",
+      "opt-custom-paste-markdown",
+      "opt-custom-paste-text-urls"
     ];
     pasteIds.forEach((id) => {
       const el = document.getElementById(id);
@@ -2608,7 +2772,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         document.getElementById('opt-custom-paste-strike'),
         document.getElementById('opt-custom-paste-underline'),
         document.getElementById('opt-custom-paste-sup'),
-        document.getElementById('opt-custom-paste-anchor')
+        document.getElementById('opt-custom-paste-anchor'),
+        document.getElementById('opt-custom-paste-markdown'),
+        document.getElementById('opt-custom-paste-text-urls')
       ].filter(Boolean);
 
       if (!enabledEl || allowEls.length === 0) return;
@@ -3419,6 +3585,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
   function closePanel() {
     console.log("[Gem] closePanel called, isOpen was:", isOpen);
+    hideGemSettingsFloatingTip({ force: true });
     if (!panelEl) return;
     const shortcutsContainer = document.getElementById('gem-user-shortcuts-list');
     if (shortcutsContainer) {
@@ -3708,6 +3875,14 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     if (changes[GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY]) {
       const el = document.getElementById("opt-custom-paste-anchor");
       if (el) el.checked = changes[GEM_CUSTOM_PASTE_ALLOW_ANCHOR_KEY].newValue !== false;
+    }
+    if (changes[GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY]) {
+      const el = document.getElementById("opt-custom-paste-markdown");
+      if (el) el.checked = changes[GEM_CUSTOM_PASTE_CONVERT_MARKDOWN_KEY].newValue !== false;
+    }
+    if (changes[GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY]) {
+      const el = document.getElementById("opt-custom-paste-text-urls");
+      if (el) el.checked = changes[GEM_CUSTOM_PASTE_CONVERT_TEXT_URLS_KEY].newValue !== false;
     }
 
     if (changes.mobilePreviewWidth) {

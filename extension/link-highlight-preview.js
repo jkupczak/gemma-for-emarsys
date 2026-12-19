@@ -185,7 +185,9 @@
   }
 
   function injectButton() {
-    if (document.getElementById('linkHighlightPreviewButton')) return;
+    const existing = document.getElementById('linkHighlightPreviewButton');
+    if (existing && existing.isConnected) return;
+    buttonEl = null;
 
     const anchor = document.querySelector(ANCHOR_SELECTOR);
     if (!anchor) return;
@@ -226,15 +228,13 @@
   }
 
   function waitForButtonGroup() {
-    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
-      injectButton();
+    if (typeof window.gemWatchCampaignPreviewToolbarButton === 'function') {
+      window.gemWatchCampaignPreviewToolbarButton('linkHighlightPreviewButton', injectButton);
       return;
     }
 
-    if (typeof window.gemDomWatchWaitFor === 'function') {
-      window.gemDomWatchWaitFor(BUTTON_GROUP_SELECTOR, function () {
-        if (document.querySelector(ANCHOR_SELECTOR)) injectButton();
-      });
+    if (document.querySelector(BUTTON_GROUP_SELECTOR) && document.querySelector(ANCHOR_SELECTOR)) {
+      injectButton();
     }
   }
 

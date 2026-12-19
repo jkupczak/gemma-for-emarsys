@@ -1,0 +1,32 @@
+	XHR.send	@	session-expiry-clock-bridge.js:106
+XMLHttpRequest.send	@	campaign-draft-data.js:337
+pi	@	main.js:1
+(anonymous)	@	main.js:1
+xhr	@	main.js:1
+DN	@	main.js:1
+_request	@	main.js:1
+(anonymous)	@	main.js:1
+Dg	@	main.js:1
+S	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+request	@	main.js:1
+(anonymous)	@	main.js:1
+Dg	@	main.js:1
+S	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+(anonymous)	@	main.js:1
+Promise.then		
+_sendRequestToBackendLegacy	@	app.js:6974
+getTokenLegacy	@	app.js:6974
+suite	@	app.js:6974
+OWe	@	main.js:1
+818862	@	main.js:1
+t	@	runtime.js:1
+(anonymous)	@	main.js:1
+a	@	runtime.js:1
+(anonymous)	@	main.js:1

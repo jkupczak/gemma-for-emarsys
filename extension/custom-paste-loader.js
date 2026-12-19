@@ -8,6 +8,8 @@
   const KEY_UNDERLINE = 'gemCustomPasteAllowUnderline';
   const KEY_SUP = 'gemCustomPasteAllowSuperscript';
   const KEY_ANCHOR = 'gemCustomPasteAllowAnchor';
+  const KEY_CONVERT_MARKDOWN = 'gemCustomPasteConvertMarkdown';
+  const KEY_CONVERT_TEXT_URLS = 'gemCustomPasteConvertTextUrls';
 
   function readConfig(cb) {
     chrome.storage.sync.get({
@@ -17,7 +19,9 @@
       [KEY_STRIKE]: true,
       [KEY_UNDERLINE]: true,
       [KEY_SUP]: true,
-      [KEY_ANCHOR]: true
+      [KEY_ANCHOR]: true,
+      [KEY_CONVERT_MARKDOWN]: true,
+      [KEY_CONVERT_TEXT_URLS]: true,
     }, (res) => {
       cb({
         enabled: res[KEY_ENABLED] !== false,
@@ -26,7 +30,9 @@
         allowStrikethrough: res[KEY_STRIKE] !== false,
         allowUnderline: res[KEY_UNDERLINE] !== false,
         allowSuperscript: res[KEY_SUP] !== false,
-        allowAnchor: res[KEY_ANCHOR] !== false
+        allowAnchor: res[KEY_ANCHOR] !== false,
+        convertMarkdown: res[KEY_CONVERT_MARKDOWN] !== false,
+        convertTextUrls: res[KEY_CONVERT_TEXT_URLS] !== false,
       });
     });
   }
@@ -82,7 +88,9 @@
       changes[KEY_STRIKE] ||
       changes[KEY_UNDERLINE] ||
       changes[KEY_SUP] ||
-      changes[KEY_ANCHOR]
+      changes[KEY_ANCHOR] ||
+      changes[KEY_CONVERT_MARKDOWN] ||
+      changes[KEY_CONVERT_TEXT_URLS]
     ) {
       refresh();
     }
