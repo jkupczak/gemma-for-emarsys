@@ -1,6 +1,6 @@
 ---
 description: Emarsys body edit persistence across language switches (Find & Replace, Magic Fill, Keyword Swap)
-globs: extension/find-replace-dom-utils.js,extension/gem-snippet-iframe-bridge.js,extension/find-replace-panel.js,extension/magic-fill-panel.js,extension/magic-fill-dom-utils.js,extension/snippets-tab.js,extension/content-block-toolbar.js,extension/campaign-draft-data.js,extension/content-blocks-fetch-bridge.js,extension/emarsys-body-persistence.md
+globs: extension/find-replace-dom-utils.js,extension/gem-snippet-iframe-bridge.js,extension/find-replace-panel.js,extension/magic-fill-panel.js,extension/magic-fill-dom-utils.js,extension/snippets-tab.js,extension/content-block-toolbar.js,extension/campaign-draft-data.js,extension/content-blocks-fetch-bridge.js,docs/emarsys-body-persistence.md
 alwaysApply: false
 ---
 
@@ -8,7 +8,7 @@ alwaysApply: false
 
 Before changing how body text is applied, dirtied, or synced after Find & Replace / Magic Fill / Keyword Swap, read:
 
-**`extension/emarsys-body-persistence.md`**
+**`docs/emarsys-body-persistence.md`**
 
 ## Hard rules
 

@@ -177,9 +177,9 @@ Required for content-script and background fetches to gservice and suite hosts. 
 
 ## Related docs
 
-- `context/emarsys-body-persistence.md` — MAIN world for TinyMCE / preview (not gservice, but same world split).
-- `context/review-links.md` — content blocks snapshot pipeline.
-- `api-responses/request-for--campaign-get-response.md` — sample API shapes.
+- `emarsys-body-persistence.md` — MAIN world for TinyMCE / preview (not gservice, but same world split).
+- `review-links.md` — content blocks snapshot pipeline.
+- `../reference/campaign-api/handshake-token-request.md` — sample API shapes.
 
 ## Agent checklist (adding a new gservice integration)
 
@@ -188,4 +188,4 @@ Required for content-script and background fetches to gservice and suite hosts. 
 3. Implement allowlisted URL checks before any fetch bridge executes.
 4. Prefer MAIN `fetch` wrap or `gemFetchGserviceFromPage` over background.
 5. Register new MAIN scripts in `manifest.json` `world: "MAIN"` — do not rely on inline script injection.
-6. Document response JSON shape under `api-responses/` if non-obvious.
+6. Document response JSON shape under `reference/campaign-api/` if non-obvious.
