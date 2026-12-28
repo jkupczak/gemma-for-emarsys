@@ -1,8 +1,8 @@
 #gem-settings-panel {
   position: fixed;
   top: 0;
-  right: -580px;
-  width: 580px;
+  right: calc(-1 * var(--gem-settings-panel-width, 920px));
+  width: var(--gem-settings-panel-width, 920px);
   height: 100vh;
   background: var(--token-background-faint);
   box-shadow: -4px 0 20px rgba(0,0,0,0.15);
@@ -12,6 +12,90 @@
   display: flex;
   flex-direction: column;
   border-radius: 8px 0 0 8px;
+  --gem-settings-panel-width: 920px;
+}
+
+.gem-settings-layout {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gem-settings-nav {
+  flex: 0 0 196px;
+  width: 196px;
+  padding: 16px 10px 20px 14px;
+  border-right: 1px solid var(--token-box-default-border);
+  background: var(--token-box-default-background);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gem-settings-nav-item {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 10px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--token-font-default, #1f2937);
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.gem-settings-nav-item:hover {
+  background: var(--token-background-strong, rgba(0, 0, 0, 0.06));
+}
+
+.gem-settings-nav-item.is-active {
+  background: color-mix(in srgb, var(--token-primary-500, #7c3aed) 16%, transparent);
+  color: var(--token-primary-700, var(--token-primary-500, #6d28d9));
+  font-weight: 600;
+}
+
+.gem-settings-nav-item--child {
+  margin-left: 10px;
+  width: calc(100% - 10px);
+  padding: 8px 10px 8px 22px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--token-font-muted, #6b7280);
+  border-left: 2px solid var(--token-box-default-border, rgba(0, 0, 0, 0.12));
+  border-radius: 0 8px 8px 0;
+}
+
+.gem-settings-nav-item--child:hover {
+  color: var(--token-font-default, #1f2937);
+}
+
+.gem-settings-nav-item--child.is-active {
+  color: var(--token-primary-700, var(--token-primary-500, #6d28d9));
+  border-left-color: var(--token-primary-500, #7c3aed);
+}
+
+.gem-settings-tab-child-note {
+  margin: 0 20px 16px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--token-font-muted, #6b7280);
+  background: var(--token-background-strong, rgba(0, 0, 0, 0.04));
+  border-left: 3px solid var(--token-primary-500, #7c3aed);
+  border-radius: 0 8px 8px 0;
+}
+
+.gem-settings-content {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 #gem-settings-panel input, #gem-settings-panel select {
@@ -50,9 +134,19 @@
 }
 
 #gem-settings-body {
-  padding: 20px 10px 0 20px;
+  padding: 20px 16px 24px 20px;
   overflow-y: auto;
   flex-grow: 1;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.gem-settings-tab-panel {
+  display: none;
+}
+
+.gem-settings-tab-panel.is-active {
+  display: block;
 }
 
 #gem-settings-panel input[type="color"] {
@@ -507,16 +601,8 @@ p:has(+ [data-gem-paste-allow-disabled]) { margin-bottom: 0 !important; }
   font-size: 13px;
 }
 
-#gem-settings-body h2 { 
-  margin-top: 30px;
-  margin-bottom: 10px;
-  border-top: 2px solid var(--token-box-default-background);
-  padding-top: 24px;
-}
-#gem-settings-body h2:first-of-type {
+#gem-settings-body > .gem-settings-tab-panel > .gem-setting-section:first-child h3 {
   margin-top: 0;
-  border-top: none;
-  padding-top: 0;
 }
 
 .color-swatch-color {

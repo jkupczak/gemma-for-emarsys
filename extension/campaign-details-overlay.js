@@ -2,15 +2,18 @@ console.log('[Gem] campaign-details-overlay.js loaded');
 
 (function () {
   const OVERLAY_ID = 'gem-campaign-details-overlay';
-  const HOLD_MS = 500;
+  const OPTION_DOUBLE_TAP_MS = 400;
+  /** Taps shorter than this count toward double-tap Option (longer presses are peek holds). */
+  const OPTION_TAP_MAX_MS = 250;
   const IFRAME_FLAG = '_gemCampaignDetailsOverlayHandler';
   const DRAFT_KEY_PREFIX = 'gemDraft_';
   const FROM_NAME_LABEL = /from\s*name|sender\s*name/i;
   const FROM_ADDRESS_LABEL = /from\s*(email|address)|sender\s*(email|address)/i;
 
-  let holdTimer = null;
-  let holdActive = false;
   let overlayVisible = false;
+  let lastOptionKeyUpAt = 0;
+  let optionKeyDownAt = 0;
+  let lastOptionDetailsKeyEventKey = '';
   let stickyMode = false;
   let iframeWatchBound = false;
   let escapeUnsub = null;
@@ -26,17 +29,22 @@ console.log('[Gem] campaign-details-overlay.js loaded');
     fromAddress: '',
   };
 
-  function isDetailsModifierKey(event) {
-    return event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight'
-      || event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight';
+  function isOptionKey(event) {
+    return event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight';
   }
 
-  function isDetailsCombo(event) {
-    return !!(event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey);
+  function isPlainOptionKey(event) {
+    return (
+      isOptionKey(event) && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.repeat
+    );
   }
 
   function detailsKeyLabel() {
-    return window.GEM_IS_MAC ? 'Control+Option' : 'Ctrl+Alt';
+    return window.GEM_IS_MAC ? 'Double-tap Option' : 'Double-tap Alt';
+  }
+
+  function eventTimeStamp(event) {
+    return typeof event.timeStamp === 'number' ? event.timeStamp : Date.now();
   }
 
   function escapeHtml(value) {
@@ -627,9 +635,7 @@ console.log('[Gem] campaign-details-overlay.js loaded');
     }
     if (healthEl) healthEl.innerHTML = renderHealthBand();
     if (hintEl) {
-      hintEl.textContent = stickyMode
-        ? 'Press Esc to close'
-        : `Release ${detailsKeyLabel()} to close`;
+      hintEl.textContent = 'Press Esc to close';
     }
   }
 
@@ -665,7 +671,6 @@ console.log('[Gem] campaign-details-overlay.js loaded');
     const overlay = document.getElementById(OVERLAY_ID);
     overlayVisible = false;
     stickyMode = false;
-    cancelHold();
     if (!overlay) return;
     overlay.classList.remove('is-visible', 'gem-campaign-details-overlay--sticky');
     overlay.setAttribute('aria-hidden', 'true');
@@ -674,12 +679,61 @@ console.log('[Gem] campaign-details-overlay.js loaded');
     }
   }
 
-  function cancelHold() {
-    if (holdTimer) {
-      clearTimeout(holdTimer);
-      holdTimer = null;
+  function consumeDuplicateOptionDetailsKeyEvent(event, phase) {
+    const stamp = typeof event.timeStamp === 'number' ? event.timeStamp : 0;
+    const key = `${phase}:${stamp}:${event.code || event.key || ''}`;
+    if (key === lastOptionDetailsKeyEventKey) return true;
+    lastOptionDetailsKeyEventKey = key;
+    return false;
+  }
+
+  function notePlainOptionKeyDown(event) {
+    if (!isPlainOptionKey(event)) return;
+    if (consumeDuplicateOptionDetailsKeyEvent(event, 'down')) return;
+    optionKeyDownAt = eventTimeStamp(event);
+  }
+
+  function notePlainOptionKeyUp(event) {
+    if (!isOptionKey(event) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (consumeDuplicateOptionDetailsKeyEvent(event, 'up')) return;
+    const now = eventTimeStamp(event);
+    const pressMs = optionKeyDownAt ? now - optionKeyDownAt : OPTION_TAP_MAX_MS + 1;
+    optionKeyDownAt = 0;
+    if (pressMs <= OPTION_TAP_MAX_MS) {
+      lastOptionKeyUpAt = now;
+    } else {
+      lastOptionKeyUpAt = 0;
     }
-    holdActive = false;
+  }
+
+  function gemConsumeOptionDoubleTapForCampaignDetails(event) {
+    if (!isPlainOptionKey(event)) return false;
+    if (
+      typeof window.gemIsIframeOverlayPeekActive === 'function' &&
+      window.gemIsIframeOverlayPeekActive()
+    ) {
+      return false;
+    }
+    const now = eventTimeStamp(event);
+    if (!lastOptionKeyUpAt || now - lastOptionKeyUpAt > OPTION_DOUBLE_TAP_MS) {
+      return false;
+    }
+    lastOptionKeyUpAt = 0;
+    optionKeyDownAt = 0;
+    event.preventDefault();
+    event.stopPropagation();
+    if (typeof window.gemSetIframeOverlayPeek === 'function') {
+      window.gemSetIframeOverlayPeek(false);
+    }
+    if (typeof window.gemSetModalPeek === 'function') {
+      window.gemSetModalPeek(false);
+    }
+    if (overlayVisible) {
+      hideOverlay();
+    } else {
+      showOverlay({ sticky: true });
+    }
+    return true;
   }
 
   function onKeyDown(event) {
@@ -689,33 +743,12 @@ console.log('[Gem] campaign-details-overlay.js loaded');
       hideOverlay();
       return;
     }
-    if (isDetailsCombo(event)) {
-      if (overlayVisible) return;
-      if (!isDetailsModifierKey(event)) {
-        if (holdActive && !overlayVisible) cancelHold();
-        return;
-      }
-      if (event.repeat || holdActive) return;
-      holdActive = true;
-      holdTimer = setTimeout(() => {
-        holdTimer = null;
-        if (!holdActive) return;
-        stickyMode = false;
-        showOverlay();
-      }, HOLD_MS);
-      return;
-    }
-    if (holdActive && !overlayVisible) cancelHold();
+    if (gemConsumeOptionDoubleTapForCampaignDetails(event)) return;
+    notePlainOptionKeyDown(event);
   }
 
   function onKeyUp(event) {
-    if (!isDetailsModifierKey(event)) return;
-    cancelHold();
-    if (overlayVisible && !stickyMode) {
-      event.preventDefault();
-      event.stopPropagation();
-      hideOverlay();
-    }
+    notePlainOptionKeyUp(event);
   }
 
   function injectIntoIframe(iframe) {
@@ -802,20 +835,20 @@ console.log('[Gem] campaign-details-overlay.js loaded');
   }
 
   window.gemShowCampaignDetailsOverlay = function gemShowCampaignDetailsOverlay(options) {
-    cancelHold();
     stickyMode = !!(options && options.sticky);
     showOverlay({ sticky: stickyMode });
   };
 
+  window.gemConsumeOptionDoubleTapForCampaignDetails = gemConsumeOptionDoubleTapForCampaignDetails;
+
   window.gemHideCampaignDetailsOverlay = hideOverlay;
 
+  // Capture on window only (same as keyboard-shortcuts.js — document + window duplicates keyup and clears double-tap state).
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
-  document.addEventListener('keydown', onKeyDown, true);
-  document.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', () => {
-    cancelHold();
-    if (!stickyMode) hideOverlay();
+    lastOptionKeyUpAt = 0;
+    optionKeyDownAt = 0;
   }, true);
 
   scanIframes();

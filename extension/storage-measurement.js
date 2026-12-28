@@ -22,12 +22,39 @@ console.log("[Gem] storage-measurement.js loaded");
         key === "gemSnippets" ||
         key === "gemPinnedPersTokens" ||
         key === "gemManualShortcutSlots" ||
+        key === "gemSnippetContextInsertMode" ||
         /^s\d+$/.test(key),
     },
     {
       name: "Saved Searches",
       color: "var(--token-sapphire-400)",
       match: (key) => key === "gemSearchPills",
+    },
+    {
+      name: "Recent Campaigns",
+      color: "var(--token-amethyst-300)",
+      match: (key) =>
+        key === "gemRecentCampaignsOpenSort" ||
+        key === "gemRecentCampaignsPinnedSort" ||
+        key === "gemRecentCampaignsEditedSort",
+    },
+    {
+      name: "Command Palette",
+      color: "var(--token-topaz-400)",
+      match: (key) => key === "gemCommandPalettePinned",
+    },
+    {
+      name: "Gemma Check",
+      color: "var(--token-carnelian-300)",
+      match: (key) =>
+        key === "gemGemmaCheckHiddenRows" ||
+        key === "gemGemmaCheckCustomBlockRows" ||
+        key === "gemGemmaCheckCampaignSort",
+    },
+    {
+      name: "Find & Replace",
+      color: "var(--token-turquoise-300)",
+      match: (key) => key === "gemFindReplacePresets",
     },
     {
       name: "Text Highlighting",
@@ -98,11 +125,31 @@ console.log("[Gem] storage-measurement.js loaded");
       color: "var(--token-carnelian-400)",
       match: (key) =>
         key === "gemRecentlySeenImages" ||
-        key === "gemSearchPillActive" ||
         key === "gemImageSearchText" ||
         key === "gemFavoriteImageCategoryCollapse" ||
         key === "gemRecentlySeenImageGroupCollapse" ||
+        key === "gemRecentImagesPickerPrefs" ||
         key === "gemImagePickerMediaDbTabIntroShown",
+    },
+    {
+      name: "Saved Searches (UI)",
+      color: "var(--token-sapphire-300)",
+      match: (key) => key === "gemSearchPillActive",
+    },
+    {
+      name: "Link editor recents",
+      color: "var(--token-sapphire-200)",
+      match: (key) => key === "gemRecentLinkEditorUrls",
+    },
+    {
+      name: "Segment names",
+      color: "var(--token-neutral-400)",
+      match: (key) => key === "gemRecipientSegmentNames",
+    },
+    {
+      name: "Gemma Check (local)",
+      color: "var(--token-carnelian-200)",
+      match: (key) => key === "gemPreflightLanguageAlertsByCampaignV1",
     },
     {
       name: "Favorite images (local)",
@@ -130,7 +177,7 @@ console.log("[Gem] storage-measurement.js loaded");
     {
       name: "Color swatches",
       color: "#8b5cf6",
-      match: (key) => key === "customColors",
+      match: (key) => key === "customColors" || key === "colorSwatches",
     },
     {
       name: "Debug",

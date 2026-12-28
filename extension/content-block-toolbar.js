@@ -1004,6 +1004,9 @@ async function pasteBlocksFromClipboard(anchorId, placement) {
     const noun = count === 1 ? 'block' : 'blocks';
     hideBlockPasteOverlay();
     gemCopyToast(`Added ${count} ${noun} ${where} this block.`);
+    if (typeof window.gemRefreshBlockTargetingFromLiveStore === 'function') {
+      window.gemRefreshBlockTargetingFromLiveStore();
+    }
   } finally {
     hideBlockPasteOverlay();
   }

@@ -146,7 +146,7 @@ function buildWelcomeSections(mod, altPeek, detailsOverlayMod, panelShortcut) {
         {
           title: "Preview overlays",
           keywords: "links alt visibility editables peek overlay",
-          body: `Highlight links, ALT text, block visibility, and editable regions from the preview toolbar or Command Palette. Hold ${altPeek} to peek at the email without overlays; hold ${altPeek}+Shift to also hide blocks set to “Hide this block” in targeting. Hold ${detailsOverlayMod} for a quick campaign details overlay.`,
+          body: `Highlight links, ALT text, block visibility, and editable regions from the preview toolbar or Command Palette. Hold ${altPeek} to peek at the email without overlays. While peeking, add Shift to hide targeted blocks, or Control to show raw token code in the preview. ${altPeek}+Control+Shift combines all three. Double-tap ${altPeek} for the campaign details overlay.`,
         },
         {
           title: "Gemma Block Visibility",

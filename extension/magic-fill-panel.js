@@ -755,7 +755,17 @@ console.log('[Gem] magic-fill-panel.js loaded');
       previousContentLen: String(previousContent || '').length,
     });
 
-    const selected = await window.gemSelectLanguageByValue(value);
+    if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+      window.gemSetProgrammaticLanguageSwitch(true);
+    }
+    let selected;
+    try {
+      selected = await window.gemSelectLanguageByValue(value);
+    } finally {
+      if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+        window.gemSetProgrammaticLanguageSwitch(false);
+      }
+    }
     mfLog('switchToLanguage: gemSelectLanguageByValue returned', selected);
     if (!selected) {
       return { ok: false, error: `Could not switch to language "${value}".` };
@@ -1854,6 +1864,9 @@ console.log('[Gem] magic-fill-panel.js loaded');
     await waitMs(duplicateWarning ? 4200 : 1600);
     closeDraftSaveOverlay();
     setBusy(false);
+    if (typeof window.gemRefreshBlockTargetingFromLiveStore === 'function') {
+      window.gemRefreshBlockTargetingFromLiveStore();
+    }
   }
 
   async function runDraftPayloadUndo() {
@@ -1887,6 +1900,9 @@ console.log('[Gem] magic-fill-panel.js loaded');
     await waitMs(1600);
     closeDraftSaveOverlay();
     setBusy(false);
+    if (typeof window.gemRefreshBlockTargetingFromLiveStore === 'function') {
+      window.gemRefreshBlockTargetingFromLiveStore();
+    }
   }
 
   function deactivateSiblingGemPanels() {

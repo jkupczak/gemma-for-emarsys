@@ -629,7 +629,7 @@ console.log("[Gem] bookmarks.js loaded");
       if (editingBookmarkId === bookmark.id) {
         const input = document.createElement("input");
         input.type = "text";
-        input.className = "gem-bookmarks-title-input";
+        input.className = "e-input gem-bookmarks-title-input";
         input.value = bookmark.title;
         input.maxLength = 200;
         input.addEventListener("keydown", (e) => {

@@ -29,9 +29,44 @@ const CLOSED_CAMPAIGN_TTL_MS = 5 * 60 * 1000;
 /** @type {Record<string, string>} tab id string -> last known URL */
 let tabUrlByTabId = {};
 
+function bgCampaignStorageIdFromUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return String(parsed.searchParams.get("id") || parsed.searchParams.get("camp_id") || "").trim();
+  } catch (_) {
+    return "";
+  }
+}
+
 function bgIsCampaignEditorUrl(url) {
   const tabUrl = String(url || '');
   return /contentBlocks(?:\/|%2F)campaign/i.test(tabUrl) && !/gemStripped=true/i.test(tabUrl);
+}
+
+/** Browser tab strip order (window, then left-to-right index). Matches Recent Campaigns orderedTabIds. */
+function sortTabsByStripOrder(tabs) {
+  return tabs.slice().sort((a, b) => {
+    const wa = Number.isFinite(a.windowId) ? a.windowId : 0;
+    const wb = Number.isFinite(b.windowId) ? b.windowId : 0;
+    if (wa !== wb) return wa - wb;
+    const ia = Number.isFinite(a.index) ? a.index : 0;
+    const ib = Number.isFinite(b.index) ? b.index : 0;
+    return ia - ib;
+  });
+}
+
+function sortCampaignEditorTabsByRecentUse(tabs) {
+  return tabs.slice().sort((a, b) => {
+    const aAccess = Number.isFinite(a.lastAccessed) ? a.lastAccessed : 0;
+    const bAccess = Number.isFinite(b.lastAccessed) ? b.lastAccessed : 0;
+    if (bAccess !== aAccess) return bAccess - aAccess;
+    const wa = Number.isFinite(a.windowId) ? a.windowId : 0;
+    const wb = Number.isFinite(b.windowId) ? b.windowId : 0;
+    if (wa !== wb) return wa - wb;
+    const ia = Number.isFinite(a.index) ? a.index : 0;
+    const ib = Number.isFinite(b.index) ? b.index : 0;
+    return ia - ib;
+  });
 }
 
 function markClosedCampaignEditorTab(url) {
@@ -456,6 +491,73 @@ function sendToTab(tabId, msg) {
   });
 }
 
+const GEM_CHECK_TAB_SNAPSHOT_TIMEOUT_MS = 5000;
+
+function gemCheckSendMessageWithTimeout(tabId, payload, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      finish({ ok: false, error: "timeout" });
+    }, timeoutMs);
+    try {
+      chrome.tabs.sendMessage(tabId, payload, (res) => {
+        if (chrome.runtime.lastError) {
+          finish({ ok: false, error: chrome.runtime.lastError.message || "message_failed" });
+          return;
+        }
+        finish(res && typeof res === "object" ? res : { ok: false, error: "empty_response" });
+      });
+    } catch (err) {
+      finish({ ok: false, error: err && err.message ? err.message : "send_failed" });
+    }
+  });
+}
+
+function bgGemmaCheckGroupFromTab(tab, snapshotRes, isCurrentTab) {
+  const tabId = tab && tab.id;
+  const base = {
+    tabId,
+    tabTitle: String((tab && tab.title) || "").trim(),
+    isCurrentTab: !!isCurrentTab,
+    campaignStorageId: bgCampaignStorageIdFromUrl((tab && tab.url) || ""),
+  };
+  if (!snapshotRes || !snapshotRes.ok || !snapshotRes.campaign) {
+    return Object.assign({}, base, {
+      ok: false,
+      error:
+        (snapshotRes && (snapshotRes.error || snapshotRes.reason)) || "Could not read campaign data.",
+      campaignName: String((snapshotRes && snapshotRes.campaignName) || base.tabTitle || "Campaign").trim(),
+      languageKeys: [],
+    });
+  }
+  const campaign = snapshotRes.campaign;
+  const languageKeys = Array.isArray(snapshotRes.languageKeys)
+    ? snapshotRes.languageKeys
+    : campaign && campaign.contents && typeof campaign.contents === "object"
+      ? Object.keys(campaign.contents)
+      : [];
+  const campaignStorageId =
+    String(
+      (snapshotRes && snapshotRes.campaignStorageId) ||
+        base.campaignStorageId ||
+        (campaign.id != null ? campaign.id : "") ||
+        (campaign._id != null ? campaign._id : "")
+    ).trim() || "";
+  return Object.assign({}, base, {
+    ok: true,
+    campaign,
+    languageKeys,
+    campaignName: String(snapshotRes.campaignName || base.tabTitle || "Campaign").trim() || "Campaign",
+    campaignStorageId,
+  });
+}
+
 bgLog("Setting up message listener...");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   bgLog("MESSAGE RECEIVED:", msg, "from:", sender ? sender.url : 'unknown');
@@ -793,6 +895,261 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
       });
     });
+    return true;
+  }
+
+  if (action === "gemVariableCopyStorageGet") {
+    try {
+      chrome.storage.session.get("gemVariableCopy", (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message || "session_get_failed" });
+          return;
+        }
+        sendResponse({ ok: true, value: res && res.gemVariableCopy ? res.gemVariableCopy : null });
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : "session_get_failed" });
+    }
+    return true;
+  }
+
+  if (action === "gemVariableCopyStorageSet") {
+    let payload = msg.payload;
+    try {
+      payload = JSON.parse(JSON.stringify(payload || {}));
+    } catch (_) {
+      sendResponse({ ok: false, error: "payload_not_serializable" });
+      return false;
+    }
+    try {
+      chrome.storage.session.set({ gemVariableCopy: payload }, () => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message || "session_set_failed" });
+          return;
+        }
+        sendResponse({ ok: true });
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : "session_set_failed" });
+    }
+    return true;
+  }
+
+  if (action === "gemVariableUndoStorageGet") {
+    try {
+      chrome.storage.session.get("gemVariableUndo", (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message || "session_get_failed" });
+          return;
+        }
+        sendResponse({ ok: true, value: res && res.gemVariableUndo ? res.gemVariableUndo : null });
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : "session_get_failed" });
+    }
+    return true;
+  }
+
+  if (action === "gemVariableUndoStorageSet") {
+    let payload = msg.payload;
+    try {
+      payload = payload == null ? null : JSON.parse(JSON.stringify(payload));
+    } catch (_) {
+      sendResponse({ ok: false, error: "payload_not_serializable" });
+      return false;
+    }
+    try {
+      const toWrite = payload == null ? { gemVariableUndo: null } : { gemVariableUndo: payload };
+      chrome.storage.session.set(toWrite, () => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message || "session_set_failed" });
+          return;
+        }
+        sendResponse({ ok: true });
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : "session_set_failed" });
+    }
+    return true;
+  }
+
+  if (action === "gemVariableUndoStorageClear") {
+    try {
+      chrome.storage.session.remove("gemVariableUndo", () => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message || "session_remove_failed" });
+          return;
+        }
+        sendResponse({ ok: true });
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : "session_remove_failed" });
+    }
+    return true;
+  }
+
+  if (action === "gemBroadcastCampaignEditorLanguage") {
+    const languageValue = String(msg.languageValue || "").trim();
+    const sourceTabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
+    if (!languageValue) {
+      sendResponse({ ok: false, reason: "missing_language" });
+      return false;
+    }
+
+    const TAB_MESSAGE_DELAY_MS = 75;
+
+    (async function broadcastLanguageToCampaignTabs() {
+      try {
+        const tabs = await chrome.tabs.query({ url: EMARSYS_TAB_URL_PATTERN });
+        const targets = sortCampaignEditorTabsByRecentUse(
+          tabs.filter(
+            (tab) => tab.id != null && tab.id !== sourceTabId && bgIsCampaignEditorUrl(tab.url)
+          )
+        );
+        let applied = 0;
+        for (let i = 0; i < targets.length; i += 1) {
+          if (i > 0) {
+            await new Promise((resolve) => setTimeout(resolve, TAB_MESSAGE_DELAY_MS));
+          }
+          try {
+            const response = await new Promise((resolve) => {
+              chrome.tabs.sendMessage(
+                targets[i].id,
+                {
+                  action: "gemApplyCampaignEditorLanguage",
+                  languageValue,
+                },
+                (res) => {
+                  if (chrome.runtime.lastError) {
+                    resolve(null);
+                    return;
+                  }
+                  resolve(res);
+                }
+              );
+            });
+            if (response && response.ok) applied += 1;
+          } catch (_) {}
+        }
+        sendResponse({ ok: true, targetCount: targets.length, applied });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          reason: err && err.message ? err.message : "broadcast_failed",
+        });
+      }
+    })();
+
+    return true;
+  }
+
+  if (action === "gemCheckCollectOpenCampaigns") {
+    const senderTabId =
+      msg.senderTabId != null
+        ? msg.senderTabId
+        : sender && sender.tab && sender.tab.id != null
+          ? sender.tab.id
+          : null;
+
+    refreshRecentCampaignOpenTabsCache();
+
+    (async function collectGemmaCheckCampaigns() {
+      try {
+        const tabs = await chrome.tabs.query({ url: EMARSYS_TAB_URL_PATTERN });
+        const editorTabs = sortTabsByStripOrder(
+          (Array.isArray(tabs) ? tabs : []).filter(
+            (tab) => tab && tab.id != null && bgIsCampaignEditorUrl(tab.url)
+          )
+        );
+        const seenTabIds = new Set();
+        const uniqueTabs = editorTabs.filter((tab) => {
+          if (seenTabIds.has(tab.id)) return false;
+          seenTabIds.add(tab.id);
+          return true;
+        });
+
+        if (!uniqueTabs.length) {
+          sendResponse({ ok: true, groups: [] });
+          return;
+        }
+
+        const results = await Promise.all(
+          uniqueTabs.map(async (tab) => {
+            const snapshotRes = await gemCheckSendMessageWithTimeout(
+              tab.id,
+              { action: "gemCheckGetCampaignSnapshot" },
+              GEM_CHECK_TAB_SNAPSHOT_TIMEOUT_MS
+            );
+            const isCurrentTab = senderTabId != null && tab.id === senderTabId;
+            return bgGemmaCheckGroupFromTab(tab, snapshotRes, isCurrentTab);
+          })
+        );
+
+        const tabUnsaved = await new Promise((resolve) => {
+          queryTabsUnsavedDraftState(
+            results.map((r) => r.tabId),
+            resolve
+          );
+        });
+        results.forEach((entry) => {
+          const key = entry.tabId != null ? String(entry.tabId) : "";
+          entry.unsaved = !!(key && tabUnsaved[key]);
+        });
+
+        sendResponse({ ok: true, groups: results });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err && err.message ? err.message : "collect_failed",
+          groups: [],
+        });
+      }
+    })();
+
+    return true;
+  }
+
+  if (action === "gemCheckRefreshCampaignTab") {
+    const senderTabId =
+      msg.senderTabId != null
+        ? msg.senderTabId
+        : sender && sender.tab && sender.tab.id != null
+          ? sender.tab.id
+          : null;
+    const tabId = Number(msg.tabId);
+    if (!Number.isFinite(tabId) || tabId <= 0) {
+      sendResponse({ ok: false, error: "invalid_tab_id" });
+      return true;
+    }
+
+    (async function refreshGemmaCheckCampaignTab() {
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        if (!tab || !bgIsCampaignEditorUrl(tab.url)) {
+          sendResponse({ ok: false, error: "not_campaign_editor_tab" });
+          return;
+        }
+        const snapshotRes = await gemCheckSendMessageWithTimeout(
+          tabId,
+          { action: "gemCheckGetCampaignSnapshot" },
+          GEM_CHECK_TAB_SNAPSHOT_TIMEOUT_MS
+        );
+        const isCurrentTab = senderTabId != null && tabId === senderTabId;
+        const group = bgGemmaCheckGroupFromTab(tab, snapshotRes, isCurrentTab);
+        const tabUnsaved = await new Promise((resolve) => {
+          queryTabsUnsavedDraftState([tabId], resolve);
+        });
+        const key = String(tabId);
+        group.unsaved = !!(tabUnsaved && tabUnsaved[key]);
+        sendResponse({ ok: true, group });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err && err.message ? err.message : "refresh_failed",
+        });
+      }
+    })();
+
     return true;
   }
 
@@ -1593,15 +1950,7 @@ function refreshRecentCampaignOpenTabsCache() {
         if (normalizedUrl) openCampaignUrls[normalizedUrl] = tab.id;
         if (matchKey) openCampaignKeys[matchKey] = tab.id;
       });
-      campaignTabs.sort((a, b) => {
-        const wa = Number.isFinite(a.windowId) ? a.windowId : 0;
-        const wb = Number.isFinite(b.windowId) ? b.windowId : 0;
-        if (wa !== wb) return wa - wb;
-        const ia = Number.isFinite(a.index) ? a.index : 0;
-        const ib = Number.isFinite(b.index) ? b.index : 0;
-        return ia - ib;
-      });
-      const orderedTabIds = campaignTabs
+      const orderedTabIds = sortTabsByStripOrder(campaignTabs)
         .map((tab) => tab.id)
         .filter((tid) => tid != null);
       const next = { byCampaignId, openCampaignUrls, openCampaignKeys, tabsByCampaignId, orderedTabIds };

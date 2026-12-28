@@ -1802,6 +1802,7 @@ cb-available-block-list .e-card-auto_height .e-card__content {
     justify-self: end;
     background: color-mix(in srgb, var(--token-button-highlight-background) 90%, transparent) !important;
     border-radius: 6px;
+    gap: 2px;
 }
 
 .toolbar.e-contentblocks-toolbar > .e-contentblocks-toolbar__actions {
@@ -1810,6 +1811,9 @@ cb-available-block-list .e-card-auto_height .e-card__content {
     justify-content: flex-end;
     align-items: center;
     float: none;
+    gap: 2px;
+    margin-top: 2px;
+    padding-bottom: 2px;
 }
 
 /*
@@ -2586,4 +2590,8 @@ vce-languages-list .e-btn-onlyicon {
 .gem-e-btn-slim {
     width:unset !important;
     border:none !important;
+}
+
+.gem-campaign-var-paste-hint-name {
+    font-weight: bold;
 }

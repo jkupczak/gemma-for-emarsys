@@ -33,6 +33,8 @@
       "#gem-session-expired-overlay",
       "#gem-compare-modal",
       "#gem-command-palette",
+      "#gem-full-backup-export-modal",
+      "#gem-full-backup-import-modal",
       "#gem-campaign-details-overlay",
       "#gem-snippet-context-menu",
       "[data-gem-layer-z]"
@@ -79,7 +81,7 @@
       }
 
       if (el.dataset && el.dataset.gemLayerRaised === "1") return true;
-      if (id === "gem-keyboard-shortcuts-modal" || id === "gem-welcome-modal" || id === "gem-campaign-duplicate-dialog" || id === "gem-stale-tab-modal" || id === "gem-duplicate-tab-activation-modal" || id === "gem-duplicate-tab-save-modal" || id === "gem-stale-tab-save-modal" || id === "gem-compare-modal" || id === "gem-command-palette") return true;
+      if (id === "gem-keyboard-shortcuts-modal" || id === "gem-welcome-modal" || id === "gem-campaign-duplicate-dialog" || id === "gem-stale-tab-modal" || id === "gem-duplicate-tab-activation-modal" || id === "gem-duplicate-tab-save-modal" || id === "gem-stale-tab-save-modal" || id === "gem-compare-modal" || id === "gem-command-palette" || id === "gem-full-backup-export-modal" || id === "gem-full-backup-import-modal") return true;
       if (id === "gem-session-expired-overlay") {
         return !el.hidden && el.getAttribute("aria-hidden") !== "true";
       }

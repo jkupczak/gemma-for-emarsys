@@ -62,6 +62,8 @@ const GEM_CAMPAIGN_TAB_TITLE_REGEX_KEY = 'gemCampaignTabTitleRegex';
 const GEM_CAMPAIGN_TAB_TITLE_FORMAT_KEY = 'gemCampaignTabTitleFormat';
 const GEM_DUPLICATE_TAB_GUARD_KEY = 'gemDuplicateTabGuardEnabled';
 const GEM_STALE_TAB_GUARD_KEY = 'gemStaleTabGuardEnabled';
+const GEM_STYLE_SETTINGS_VARIABLE_TOOLS_KEY = 'gemStyleSettingsVariableToolsEnabled';
+const GEM_LANGUAGE_PREVIEW_SCROLL_RESTORE_KEY = 'gemLanguagePreviewScrollRestoreEnabled';
 const GEM_SNIPPET_CONTEXT_MENU_TRIGGER_KEY = 'gemSnippetContextMenuTrigger';
 const GEM_SNIPPET_CONTEXT_MENU_TRIGGER_DEFAULT = 'right-click';
 const GEM_SNIPPET_CONTEXT_MENU_ENABLED_KEY = 'gemSnippetContextMenuEnabled';
@@ -308,7 +310,140 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
   let _gemColorSwatchFlushTimer = null;
   let _gemColorSwatchReloadAfterFlush = false;
 
+  const GEM_SETTINGS_PANEL_WIDTH_PX = 920;
+  const GEM_SETTINGS_ACTIVE_TAB_KEY = 'gemSettingsActiveTab';
+  const GEM_SETTINGS_TABS = [
+    { id: 'general', label: 'General' },
+    { id: 'editor', label: 'Email editor' },
+    { id: 'editor-hints', label: 'Editor Hints', childOf: 'editor' },
+    { id: 'compare', label: 'Compare' },
+    { id: 'preflight', label: 'Preflight' },
+    { id: 'media', label: 'Media' },
+    { id: 'campaign-list', label: 'Campaign list' },
+    { id: 'advanced', label: 'Advanced' },
+  ];
+  const GEM_SETTINGS_SCROLL_TO_TAB = {
+    'user-shortcuts': 'general',
+    'shortcut-slots': 'editor',
+    'link-highlight-preview': 'editor-hints',
+    'text-hints': 'editor-hints',
+    'alt-text-preview': 'editor-hints',
+    'block-visibility-preview': 'editor-hints',
+    'compare-languages': 'compare',
+    'preflight-settings': 'preflight',
+    'preflight-icon-alerts': 'preflight',
+    'preflight-url-never-check': 'preflight',
+    'preflight-highlight-terms': 'preflight',
+    'saved-searches': 'media',
+    advanced: 'advanced',
+    'full-backup': 'advanced',
+  };
+  let _gemSettingsActiveTab = 'general';
+  let _gemSettingsNavBuilt = false;
+
   // Styles are now loaded from settings-panel.css via manifest
+
+  function settingsPanelClosedRight() {
+    return `-${GEM_SETTINGS_PANEL_WIDTH_PX}px`;
+  }
+
+  function isSettingsTabId(tabId) {
+    return GEM_SETTINGS_TABS.some((tab) => tab.id === tabId);
+  }
+
+  function resolveSettingsTabForScrollTarget(scrollTo) {
+    const key = String(scrollTo || '').trim();
+    if (!key) return _gemSettingsActiveTab;
+    if (GEM_SETTINGS_SCROLL_TO_TAB[key]) return GEM_SETTINGS_SCROLL_TO_TAB[key];
+    if (isSettingsTabId(key)) return key;
+    return _gemSettingsActiveTab;
+  }
+
+  function setActiveSettingsTab(tabId, options) {
+    const opts = options || {};
+    const nextTab = isSettingsTabId(tabId) ? tabId : 'general';
+    _gemSettingsActiveTab = nextTab;
+    if (!panelEl) return;
+
+    const nav = panelEl.querySelector('#gem-settings-nav');
+    if (nav) {
+      nav.querySelectorAll('.gem-settings-nav-item').forEach((btn) => {
+        const active = btn.dataset.gemSettingsTab === nextTab;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
+    panelEl.querySelectorAll('.gem-settings-tab-panel').forEach((panel) => {
+      const active = panel.dataset.gemSettingsTab === nextTab;
+      panel.classList.toggle('is-active', active);
+      panel.hidden = !active;
+    });
+
+    if (opts.persist !== false) {
+      try {
+        chrome.storage.local.set({ [GEM_SETTINGS_ACTIVE_TAB_KEY]: nextTab });
+      } catch (_) {}
+    }
+  }
+
+  function buildSettingsNav(panel) {
+    if (!panel || _gemSettingsNavBuilt) return;
+    const nav = panel.querySelector('#gem-settings-nav');
+    if (!nav) return;
+    _gemSettingsNavBuilt = true;
+    nav.setAttribute('role', 'tablist');
+    GEM_SETTINGS_TABS.forEach((tab, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        'gem-settings-nav-item' +
+        (index === 0 ? ' is-active' : '') +
+        (tab.childOf ? ' gem-settings-nav-item--child' : '');
+      btn.dataset.gemSettingsTab = tab.id;
+      if (tab.childOf) btn.dataset.gemSettingsChildOf = tab.childOf;
+      btn.id = 'gem-settings-nav-' + tab.id;
+      btn.textContent = tab.label;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+      btn.setAttribute('aria-controls', 'gem-settings-tab-' + tab.id);
+      nav.appendChild(btn);
+    });
+    nav.addEventListener('click', (event) => {
+      const btn = event.target.closest('.gem-settings-nav-item');
+      if (!btn || !nav.contains(btn)) return;
+      setActiveSettingsTab(btn.dataset.gemSettingsTab, { persist: true });
+      const scrollRoot = panel.querySelector('#gem-settings-body');
+      if (scrollRoot) scrollRoot.scrollTop = 0;
+    });
+  }
+
+  function restoreSettingsActiveTab() {
+    try {
+      chrome.storage.local.get({ [GEM_SETTINGS_ACTIVE_TAB_KEY]: 'general' }, (result) => {
+        const tab = result && result[GEM_SETTINGS_ACTIVE_TAB_KEY];
+        if (isSettingsTabId(tab)) setActiveSettingsTab(tab, { persist: false });
+        else setActiveSettingsTab('general', { persist: false });
+      });
+    } catch (_) {
+      setActiveSettingsTab('general', { persist: false });
+    }
+  }
+
+  function scrollSettingsToTarget(scrollTo) {
+    if (!panelEl || !scrollTo) return;
+    const target = panelEl.querySelector('#gem-settings-' + scrollTo);
+    const scrollRoot = panelEl.querySelector('#gem-settings-body');
+    if (!target || !scrollRoot) return;
+    requestAnimationFrame(() => {
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (_) {
+        const top = target.offsetTop - 12;
+        scrollRoot.scrollTop = top > 0 ? top : 0;
+      }
+    });
+  }
 
   function normalizeRecentlySeenMax(value) {
     const n = (typeof value === 'number') ? value : parseInt(String(value ?? ''), 10);
@@ -472,18 +607,47 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     });
   }
 
+  function raiseFullBackupModal(modal) {
+    if (!modal) return;
+    modal.classList.add("gem-layer-modal");
+    if (typeof window.gemLayerRaise === "function") {
+      window.gemLayerRaise(modal, { tier: "modal" });
+    }
+  }
+
+  function releaseFullBackupModal(modal) {
+    if (!modal) return;
+    if (typeof window.gemLayerRelease === "function") {
+      window.gemLayerRelease(modal);
+    }
+  }
+
   const FULL_BACKUP_EXPORT_CATEGORY_DEFS = [
     {
       id: "snippets",
       label: "Snippets",
-      syncKeys: ["gemSnippets", "sm", "s_meta", "gemPinnedPersTokens", "gemManualShortcutSlots", ...Array.from({ length: GEM_SNIPPET_MAX_CHUNKS }, (_, i) => `s${i}`)],
-      localKeys: ["gemSnippetContextRecent", "gemPersTokenRecentCache"]
+      syncKeys: [
+        "gemSnippets",
+        "sm",
+        "s_meta",
+        "gemPinnedPersTokens",
+        "gemManualShortcutSlots",
+        "gemSnippetContextInsertMode",
+        ...Array.from({ length: GEM_SNIPPET_MAX_CHUNKS }, (_, i) => `s${i}`),
+      ],
+      localKeys: ["gemSnippetContextRecent", "gemPersTokenRecentCache", "gemSnippetCategoryCollapseState"],
+    },
+    {
+      id: "customShortcuts",
+      label: "Custom Keyboard Shortcuts",
+      syncKeys: ["gemUserCreatedShortcuts"],
+      localKeys: [],
     },
     {
       id: "savedSearches",
       label: "Saved Searches",
       syncKeys: ["gemSearchPills"],
-      localKeys: []
+      localKeys: ["gemSearchPillActive"],
     },
     {
       id: "textHighlighting",
@@ -495,7 +659,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       id: "blockVisibility",
       label: "Block Visibility",
       syncKeys: ["bm", "b_meta", ...Array.from({ length: 16 }, (_, i) => `b${i}`)],
-      localKeys: []
+      localKeys: ["showHiddenBlocks"],
     },
     {
       id: "notes",
@@ -507,26 +671,73 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       id: "bookmarks",
       label: "Gemma Bookmarks",
       syncKeys: ["gemBookmarks"],
-      localKeys: []
+      localKeys: [],
+    },
+    {
+      id: "recentCampaigns",
+      label: "Recent Campaigns",
+      syncKeys: [
+        "gemRecentCampaignsOpenSort",
+        "gemRecentCampaignsPinnedSort",
+        "gemRecentCampaignsEditedSort",
+      ],
+      localKeys: ["gemRecentCampaigns", "gemOtherRecentCampaigns", "gemRecentCampaignsUiState"],
+    },
+    {
+      id: "commandPalette",
+      label: "Command Palette",
+      syncKeys: ["gemCommandPalettePinned"],
+      localKeys: [],
+    },
+    {
+      id: "gemmaCheck",
+      label: "Gemma Check",
+      syncKeys: [
+        "gemGemmaCheckHiddenRows",
+        "gemGemmaCheckCustomBlockRows",
+        "gemGemmaCheckCampaignSort",
+      ],
+      localKeys: ["gemPreflightLanguageAlertsByCampaignV1"],
+    },
+    {
+      id: "findReplace",
+      label: "Find & Replace",
+      syncKeys: ["gemFindReplacePresets"],
+      localKeys: [],
+    },
+    {
+      id: "linkEditor",
+      label: "Link Editor Recents",
+      syncKeys: [],
+      localKeys: ["gemRecentLinkEditorUrls"],
+    },
+    {
+      id: "segmentNames",
+      label: "Recipient Segment Names",
+      syncKeys: [],
+      localKeys: ["gemRecipientSegmentNames"],
     },
     {
       id: "favoriteImages",
       label: "Favorite Images",
       syncKeys: [
         "fm",
-        ...Array.from({ length: GEM_FAVORITE_IMAGE_MAX_CHUNKS }, (_, i) => `f${i}`)
+        ...Array.from({ length: GEM_FAVORITE_IMAGE_MAX_CHUNKS }, (_, i) => `f${i}`),
       ],
       localKeys: [
         "gemFavoriteImagesConsolidated",
         "gemFavoriteImages",
-        "gemFavoriteImageMeta"
-      ]
+        "gemFavoriteImageMeta",
+        "gemFavoriteImageCategoryCollapse",
+        "gemRecentImagesPickerPrefs",
+        "gemImageSearchText",
+      ],
     },
     {
       id: "colorSwatches",
       label: "Color Swatches",
       syncKeys: ["colorSwatches"],
-      localKeys: []
+      localKeys: ["customColors"],
     },
     {
       id: "preflightUrlBlocklist",
@@ -563,6 +774,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       if (key === "gemRecentlySeenImages") return;
       if (key === "gemPreflightAlertCount") return;
       if (key === "gemRecentlySeenImageGroupCollapse") return;
+      if (key === "gemBlockCopy") return;
+      if (key === "gemMagicFillPanelStateV1") return;
+      if (key === "gemFindReplacePanelStateV2") return;
       if (String(key).startsWith("gemDraft_")) return;
       out[key] = source[key];
     });
@@ -660,6 +874,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
   function showFullBackupExportModal() {
     const modal = document.createElement("div");
+    modal.id = "gem-full-backup-export-modal";
     modal.style.cssText = `
       position: fixed;
       top: 0;
@@ -670,7 +885,6 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 10001;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     `;
 
@@ -696,6 +910,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     `;
 
     document.body.appendChild(modal);
+    raiseFullBackupModal(modal);
     const textarea = modal.querySelector("#gem-full-backup-export-json");
     const generateBtn = modal.querySelector("#gem-full-backup-generate-btn");
     const copyBtn = modal.querySelector("#gem-full-backup-copy-btn");
@@ -750,7 +965,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       }
     });
 
-    const closeModal = () => modal.remove();
+    const closeModal = () => {
+      releaseFullBackupModal(modal);
+      modal.remove();
+    };
     modal.querySelector("#gem-full-backup-close-btn")?.addEventListener("click", closeModal);
     modal.addEventListener("click", (e) => {
       if (e.target === modal) closeModal();
@@ -759,6 +977,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
   function showFullBackupImportModal() {
     const modal = document.createElement("div");
+    modal.id = "gem-full-backup-import-modal";
     modal.style.cssText = `
       position: fixed;
       top: 0;
@@ -769,7 +988,6 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 10001;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     `;
 
@@ -793,8 +1011,12 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     `;
 
     document.body.appendChild(modal);
+    raiseFullBackupModal(modal);
 
-    const closeModal = () => modal.remove();
+    const closeModal = () => {
+      releaseFullBackupModal(modal);
+      modal.remove();
+    };
     modal.querySelector("#gem-full-backup-cancel-btn")?.addEventListener("click", closeModal);
 
     modal.querySelector("#gem-full-backup-import-btn")?.addEventListener("click", async () => {
@@ -987,6 +1209,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
     panelEl = document.createElement("div");
     panelEl.id = "gem-settings-panel";
+    panelEl.style.setProperty('--gem-settings-panel-width', GEM_SETTINGS_PANEL_WIDTH_PX + 'px');
     panelEl.innerHTML = `
       <div id="gem-settings-header">
         <span class="gem-settings-header-title">
@@ -1010,9 +1233,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         </div>
         <div id="gem-settings-close">✕</div>
       </div>
-      <div id="gem-settings-body" class="gem-scrollable">
-
-        <h2>General Settings</h2>
+      <div class="gem-settings-layout">
+        <nav id="gem-settings-nav" class="gem-settings-nav" aria-label="Settings categories"></nav>
+        <div id="gem-settings-body" class="gem-settings-content gem-scrollable">
+        <div class="gem-settings-tab-panel is-active" data-gem-settings-tab="general" id="gem-settings-tab-general" role="tabpanel" aria-labelledby="gem-settings-nav-general">
 
         <div class="gem-setting-section">
           <h3>Theme</h3>
@@ -1066,7 +1290,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </button>
         </div>
 
-        <h2>Email Editor Settings</h2>
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="editor" id="gem-settings-tab-editor" role="tabpanel" aria-labelledby="gem-settings-nav-editor" hidden>
 
         <div class="gem-setting-section">
           <h3>Browser Tab Title</h3>
@@ -1112,101 +1337,33 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         </div>
 
         <div class="gem-setting-section">
-          <h3>Link Highlight Preview</h3>
+          <h3>Style Settings Variables</h3>
           <div class="gem-setting gem-setting-condensed">
             <div class="gem-e-switch-wrapper">
-              <label for="opt-link-highlight-preview-enabled">Toggle Link Highlight Previews</label>
+              <label for="opt-style-settings-variable-tools">Variable copy, paste, and compare tools</label>
               <div class="gem-e-switch--fat e-switch">
-                <input type="checkbox" class="e-switch__input" id="opt-link-highlight-preview-enabled" checked>
-                <label class="e-switch__toggle" for="opt-link-highlight-preview-enabled"></label>
+                <input type="checkbox" class="e-switch__input" id="opt-style-settings-variable-tools" checked>
+                <label class="e-switch__toggle" for="opt-style-settings-variable-tools"></label>
               </div>
             </div>
             <p class="sub-label">
-              When enabled, links in the desktop email preview show a glow overlay so you can spot them quickly. You can also toggle this from the campaign overflow menu.
-            </p>
-          </div>
-          <div class="gem-setting gem-setting-condensed">
-            <div style="display: flex; gap: 12px; align-items: center;">
-              <label for="opt-link-highlight-show-urls" style="flex: 1;">Link URL Display</label>
-              <select id="opt-link-highlight-show-urls" style="width: 150px;">
-                <option value="hide-urls" selected>Hide URLs</option>
-                <option value="show-urls">Show URLs</option>
-              </select>
-            </div>
-            <p class="sub-label">
-              Choose whether link overlays include the URL text on wider links, or show only the glow and pip indicator.
+              Row actions and session paste for campaign variables on the Style Settings tab (copy, paste across languages, compare values).
             </p>
           </div>
         </div>
 
         <div class="gem-setting-section">
-          <h3>Text Hints</h3>
+          <h3>Language preview scroll</h3>
           <div class="gem-setting gem-setting-condensed">
             <div class="gem-e-switch-wrapper">
-              <label for="opt-text-hints-preview-enabled">Toggle Text Hints in preview</label>
+              <label for="opt-language-preview-scroll-restore">Restore preview scroll on language change</label>
               <div class="gem-e-switch--fat e-switch">
-                <input type="checkbox" class="e-switch__input" id="opt-text-hints-preview-enabled" checked>
-                <label class="e-switch__toggle" for="opt-text-hints-preview-enabled"></label>
+                <input type="checkbox" class="e-switch__input" id="opt-language-preview-scroll-restore" checked>
+                <label class="e-switch__toggle" for="opt-language-preview-scroll-restore"></label>
               </div>
             </div>
             <p class="sub-label">
-              When enabled, the desktop email preview shows Text Hints: a ↵ on single <code>&lt;br&gt;</code> line breaks (not consecutive breaks) and a faded pink dot on each non-breaking space (<code>&amp;nbsp;</code>). You can also toggle this from the campaign preview toolbar.
-            </p>
-          </div>
-        </div>
-
-        <div class="gem-setting-section">
-          <h3>ALT Text Preview</h3>
-          <div class="gem-setting gem-setting-condensed">
-            <div class="gem-e-switch-wrapper">
-              <label for="opt-alt-text-preview-enabled">Toggle ALT Text Previews</label>
-              <div class="gem-e-switch--fat e-switch">
-                <input type="checkbox" class="e-switch__input" id="opt-alt-text-preview-enabled">
-                <label class="e-switch__toggle" for="opt-alt-text-preview-enabled"></label>
-              </div>
-            </div>
-            <p class="sub-label">
-              When enabled, ALT text will be displayed in a small preview box above your images. You can also toggle this from the email preview toolbar.
-            </p>
-          </div>
-          <div class="gem-setting gem-setting-condensed">
-            <div style="display: flex; gap: 12px; align-items: center;">
-              <label for="opt-alt-text-visibility" style="flex: 1;">ALT Text Visibility</label>
-              <select id="opt-alt-text-visibility" style="width: 150px;">
-                <option value="always-show" selected>Always Show</option>
-                <option value="show-on-hover">Show on Hover</option>
-              </select>
-            </div>
-            <p class="sub-label">
-              Decide whether to show the ALT text always or only when you hover over an image.
-            </p>
-          </div>
-        </div>
-
-        <div class="gem-setting-section">
-          <h3>Block Visibility Preview</h3>
-          <div class="gem-setting gem-setting-condensed">
-            <div class="gem-e-switch-wrapper">
-              <label for="opt-block-targeting-preview-enabled">Toggle Block Visibility Previews</label>
-              <div class="gem-e-switch--fat e-switch">
-                <input type="checkbox" class="e-switch__input" id="opt-block-targeting-preview-enabled" checked>
-                <label class="e-switch__toggle" for="opt-block-targeting-preview-enabled"></label>
-              </div>
-            </div>
-            <p class="sub-label">
-              When enabled, blocks with targeting rules or mobile hide settings show a visual preview in the email canvas. You can also toggle this from the email preview toolbar.
-            </p>
-          </div>
-          <div class="gem-setting gem-setting-condensed">
-            <div style="display: flex; gap: 12px; align-items: center;">
-              <label for="opt-block-targeting-visibility" style="flex: 1;">Block Visibility</label>
-              <select id="opt-block-targeting-visibility" style="width: 150px;">
-                <option value="always-show" selected>Always Show</option>
-                <option value="show-on-hover">Show on Hover</option>
-              </select>
-            </div>
-            <p class="sub-label">
-              Decide whether targeting previews are always visible or only when you hover over a block.
+              When you change the campaign language yourself, return the desktop email preview to about the same scroll position (and sync the mobile pane). Uses the block you last clicked or pointed at when possible.
             </p>
           </div>
         </div>
@@ -1515,7 +1672,113 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </div>
         </div>
 
-        <h2>Compare Languages</h2>
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="editor-hints" id="gem-settings-tab-editor-hints" role="tabpanel" aria-labelledby="gem-settings-nav-editor-hints" hidden>
+
+        <p class="gem-settings-tab-child-note">Email editor &mdash; preview overlays and in-canvas hints.</p>
+
+        <div class="gem-setting-section" id="gem-settings-link-highlight-preview">
+          <h3>Link Highlight Preview</h3>
+          <div class="gem-setting gem-setting-condensed">
+            <div class="gem-e-switch-wrapper">
+              <label for="opt-link-highlight-preview-enabled">Toggle Link Highlight Previews</label>
+              <div class="gem-e-switch--fat e-switch">
+                <input type="checkbox" class="e-switch__input" id="opt-link-highlight-preview-enabled" checked>
+                <label class="e-switch__toggle" for="opt-link-highlight-preview-enabled"></label>
+              </div>
+            </div>
+            <p class="sub-label">
+              When enabled, links in the desktop email preview show a glow overlay so you can spot them quickly. You can also toggle this from the campaign overflow menu.
+            </p>
+          </div>
+          <div class="gem-setting gem-setting-condensed">
+            <div style="display: flex; gap: 12px; align-items: center;">
+              <label for="opt-link-highlight-show-urls" style="flex: 1;">Link URL Display</label>
+              <select id="opt-link-highlight-show-urls" style="width: 150px;">
+                <option value="hide-urls" selected>Hide URLs</option>
+                <option value="show-urls">Show URLs</option>
+              </select>
+            </div>
+            <p class="sub-label">
+              Choose whether link overlays include the URL text on wider links, or show only the glow and pip indicator.
+            </p>
+          </div>
+        </div>
+
+        <div class="gem-setting-section" id="gem-settings-text-hints">
+          <h3>Text Hints</h3>
+          <div class="gem-setting gem-setting-condensed">
+            <div class="gem-e-switch-wrapper">
+              <label for="opt-text-hints-preview-enabled">Toggle Text Hints in preview</label>
+              <div class="gem-e-switch--fat e-switch">
+                <input type="checkbox" class="e-switch__input" id="opt-text-hints-preview-enabled" checked>
+                <label class="e-switch__toggle" for="opt-text-hints-preview-enabled"></label>
+              </div>
+            </div>
+            <p class="sub-label">
+              When enabled, the desktop email preview shows Text Hints: a ↵ on single <code>&lt;br&gt;</code> line breaks (not consecutive breaks) and a faded pink dot on each non-breaking space (<code>&amp;nbsp;</code>). You can also toggle this from the campaign preview toolbar.
+            </p>
+          </div>
+        </div>
+
+        <div class="gem-setting-section" id="gem-settings-alt-text-preview">
+          <h3>ALT Text Preview</h3>
+          <div class="gem-setting gem-setting-condensed">
+            <div class="gem-e-switch-wrapper">
+              <label for="opt-alt-text-preview-enabled">Toggle ALT Text Previews</label>
+              <div class="gem-e-switch--fat e-switch">
+                <input type="checkbox" class="e-switch__input" id="opt-alt-text-preview-enabled">
+                <label class="e-switch__toggle" for="opt-alt-text-preview-enabled"></label>
+              </div>
+            </div>
+            <p class="sub-label">
+              When enabled, ALT text will be displayed in a small preview box above your images. You can also toggle this from the email preview toolbar.
+            </p>
+          </div>
+          <div class="gem-setting gem-setting-condensed">
+            <div style="display: flex; gap: 12px; align-items: center;">
+              <label for="opt-alt-text-visibility" style="flex: 1;">ALT Text Visibility</label>
+              <select id="opt-alt-text-visibility" style="width: 150px;">
+                <option value="always-show" selected>Always Show</option>
+                <option value="show-on-hover">Show on Hover</option>
+              </select>
+            </div>
+            <p class="sub-label">
+              Decide whether to show the ALT text always or only when you hover over an image.
+            </p>
+          </div>
+        </div>
+
+        <div class="gem-setting-section" id="gem-settings-block-visibility-preview">
+          <h3>Block Visibility Preview</h3>
+          <div class="gem-setting gem-setting-condensed">
+            <div class="gem-e-switch-wrapper">
+              <label for="opt-block-targeting-preview-enabled">Toggle Block Visibility Previews</label>
+              <div class="gem-e-switch--fat e-switch">
+                <input type="checkbox" class="e-switch__input" id="opt-block-targeting-preview-enabled" checked>
+                <label class="e-switch__toggle" for="opt-block-targeting-preview-enabled"></label>
+              </div>
+            </div>
+            <p class="sub-label">
+              When enabled, blocks with targeting rules or mobile hide settings show a visual preview in the email canvas. You can also toggle this from the email preview toolbar.
+            </p>
+          </div>
+          <div class="gem-setting gem-setting-condensed">
+            <div style="display: flex; gap: 12px; align-items: center;">
+              <label for="opt-block-targeting-visibility" style="flex: 1;">Block Visibility</label>
+              <select id="opt-block-targeting-visibility" style="width: 150px;">
+                <option value="always-show" selected>Always Show</option>
+                <option value="show-on-hover">Show on Hover</option>
+              </select>
+            </div>
+            <p class="sub-label">
+              Decide whether targeting previews are always visible or only when you hover over a block.
+            </p>
+          </div>
+        </div>
+
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="compare" id="gem-settings-tab-compare" role="tabpanel" aria-labelledby="gem-settings-nav-compare" hidden>
 
         <div class="gem-setting-section" id="gem-settings-compare-languages">
           <h3>Preview Widths</h3>
@@ -1530,7 +1793,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </div>
         </div>
 
-        <h2>Preflight Settings</h2>
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="preflight" id="gem-settings-tab-preflight" role="tabpanel" aria-labelledby="gem-settings-nav-preflight" hidden>
 
         <div class="gem-setting-section" id="gem-settings-preflight-settings">
           <h3>Preflight Image Alerts</h3>
@@ -1636,7 +1900,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
         </div>
 
-        <div class="gem-setting-section">
+        <div class="gem-setting-section" id="gem-settings-preflight-highlight-terms">
           <h3>Preflight Text Alerts</h3>
         <div class="gem-setting">
           <div class="gem-e-switch-wrapper">
@@ -1655,7 +1919,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </div>
           <div class="gem-add-term">
             <div class="gem-settings-input-wrap">
-              <input type="text" id="new-term-text" placeholder="New term to highlight" />
+              <input type="text" id="new-term-text" class="e-input" placeholder="New term to highlight" />
               <button type="button" id="new-term-regex-toggle" class="gem-settings-regex-toggle" title="Use regular expression" aria-pressed="false">.*</button>
             </div>
             <input type="color" id="new-term-color" class="color-swatch-color" value="#ffff00" />
@@ -1668,7 +1932,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </div>
         </div>
 
-        <h2>Media Picker Settings</h2>
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="media" id="gem-settings-tab-media" role="tabpanel" aria-labelledby="gem-settings-nav-media" hidden>
 
         <div class="gem-setting-section">
           <h3>General</h3>
@@ -1712,8 +1977,8 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           <div id="gem-saved-searches-list"></div>
         </div>
 
-
-        <h2>Email Campaign List Settings</h2>
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="campaign-list" id="gem-settings-tab-campaign-list" role="tabpanel" aria-labelledby="gem-settings-nav-campaign-list" hidden>
 
         <div class="gem-setting-section">
           <h3>Filters</h3>
@@ -1755,6 +2020,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </p>
         </div>
 
+        </div>
+        <div class="gem-settings-tab-panel" data-gem-settings-tab="advanced" id="gem-settings-tab-advanced" role="tabpanel" aria-labelledby="gem-settings-nav-advanced" hidden>
+
         <div id="gem-storage-meter-mount"></div>
 
         <div class="gem-setting-section" id="gem-settings-advanced">
@@ -1786,10 +2054,14 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           </div>
         </div>
 
+        </div>
+        </div>
       </div>
     `;
 
     document.body.appendChild(panelEl);
+    buildSettingsNav(panelEl);
+    restoreSettingsActiveTab();
     bindGemSettingsFloatingTips(panelEl);
     syncThemeSwatchUI(document.getElementById("opt-theme-mode")?.value || "gemma-amethyst");
 
@@ -2105,7 +2377,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         [GEM_CAMPAIGN_TAB_TITLE_REGEX_KEY]: "",
         [GEM_CAMPAIGN_TAB_TITLE_FORMAT_KEY]: "",
         [GEM_DUPLICATE_TAB_GUARD_KEY]: true,
-        [GEM_STALE_TAB_GUARD_KEY]: true
+        [GEM_STALE_TAB_GUARD_KEY]: true,
+        [GEM_STYLE_SETTINGS_VARIABLE_TOOLS_KEY]: true,
+        [GEM_LANGUAGE_PREVIEW_SCROLL_RESTORE_KEY]: true
       }, (settings) => {
         syncThemeSwatchUI(settings[GEM_THEME_MODE_STORAGE_KEY]);
 
@@ -2263,6 +2537,14 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         const duplicateTabGuardEl = document.getElementById("opt-duplicate-tab-guard-enabled");
         if (duplicateTabGuardEl) {
           duplicateTabGuardEl.checked = settings[GEM_DUPLICATE_TAB_GUARD_KEY] !== false;
+        }
+        const styleSettingsVarToolsEl = document.getElementById("opt-style-settings-variable-tools");
+        if (styleSettingsVarToolsEl) {
+          styleSettingsVarToolsEl.checked = settings[GEM_STYLE_SETTINGS_VARIABLE_TOOLS_KEY] !== false;
+        }
+        const languageScrollRestoreEl = document.getElementById('opt-language-preview-scroll-restore');
+        if (languageScrollRestoreEl) {
+          languageScrollRestoreEl.checked = settings[GEM_LANGUAGE_PREVIEW_SCROLL_RESTORE_KEY] !== false;
         }
         const staleTabGuardEl = document.getElementById("opt-stale-tab-guard-enabled");
         if (staleTabGuardEl) {
@@ -2458,7 +2740,11 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
             [GEM_DUPLICATE_TAB_GUARD_KEY]:
               document.getElementById("opt-duplicate-tab-guard-enabled")?.checked ?? true,
             [GEM_STALE_TAB_GUARD_KEY]:
-              document.getElementById("opt-stale-tab-guard-enabled")?.checked ?? true
+              document.getElementById("opt-stale-tab-guard-enabled")?.checked ?? true,
+            [GEM_STYLE_SETTINGS_VARIABLE_TOOLS_KEY]:
+              document.getElementById("opt-style-settings-variable-tools")?.checked ?? true,
+            [GEM_LANGUAGE_PREVIEW_SCROLL_RESTORE_KEY]:
+              document.getElementById("opt-language-preview-scroll-restore")?.checked ?? true
           };
 
           // Apply immediately + cache synchronously for next page load
@@ -2657,7 +2943,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       "opt-campaign-tab-title-regex",
       "opt-campaign-tab-title-format",
       "opt-duplicate-tab-guard-enabled",
-      "opt-stale-tab-guard-enabled"
+      "opt-stale-tab-guard-enabled",
+      "opt-style-settings-variable-tools",
+      "opt-language-preview-scroll-restore"
     ];
 
     settingsIds.forEach((id) => {
@@ -3335,11 +3623,11 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       <div style="flex:1;display:flex;flex-direction:column;gap:0;min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;">
           <div class="gem-settings-input-wrap">
-            <input type="text" class="gem-saved-search-text" value="${pill.term.replace(/"/g, '&quot;')}" />
+            <input type="text" class="e-input gem-saved-search-text" value="${pill.term.replace(/"/g, '&quot;')}" />
             <button type="button" class="gem-settings-regex-toggle ${pill.isRegex ? 'gem-settings-regex-toggle--active' : ''}" title="Use regular expression" aria-pressed="${pill.isRegex ? 'true' : 'false'}">.*</button>
           </div>
         <div class="gem-saved-search-label-row ${pill.isRegex ? 'gem-saved-search-label-row--visible' : ''}">
-          <input type="text" class="gem-saved-search-label-input" placeholder="Custom pill label" value="${labelVal.replace(/"/g, '&quot;')}" />
+          <input type="text" class="e-input gem-saved-search-label-input" placeholder="Custom pill label" value="${labelVal.replace(/"/g, '&quot;')}" />
         </div>
           <div class="gem-saved-search-controls">
             <select class="gem-saved-search-source">
@@ -3456,7 +3744,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
 
     item.innerHTML = `
       <div class="color-swatch-number">Color ${number}:</div>
-      <input type="text" class="color-swatch-input" value="${color}" placeholder="Enter hex color (e.g. #FF0000)" />
+      <input type="text" class="e-input color-swatch-input" value="${color}" placeholder="Enter hex color (e.g. #FF0000)" />
       <input type="color" data-color-swatch-color class="color-swatch-color" value="${color || '#ffffff'}" />
       <button class="color-swatch-clear">×</button>
     `;
@@ -3577,7 +3865,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       panelEl.style.right = "0";
       isOpen = true;
       if (typeof window.gemLayerRaise === "function") {
-        window.gemLayerRaise(panelEl, { tier: "modal" });
+        window.gemLayerRaise(panelEl, { tier: "settings" });
       }
       console.log("[Gem] Panel opened, isOpen now:", isOpen);
     });
@@ -3591,7 +3879,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     if (shortcutsContainer) {
       shortcutsContainer._gemUserShortcutDraft = null;
     }
-    panelEl.style.right = "-580px";
+    panelEl.style.right = settingsPanelClosedRight();
     if (typeof window.gemLayerRelease === "function") {
       window.gemLayerRelease(panelEl);
     }
@@ -3607,10 +3895,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       openPanel();
     }
     if (scrollTo) {
-      requestAnimationFrame(() => {
-        const target = panelEl && panelEl.querySelector('#gem-settings-' + scrollTo);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      const tabId = resolveSettingsTabForScrollTarget(scrollTo);
+      setActiveSettingsTab(tabId, { persist: false });
+      requestAnimationFrame(() => scrollSettingsToTarget(scrollTo));
     }
   };
 
@@ -3621,10 +3908,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     }
     openPanel();
     if (scrollTo) {
-      requestAnimationFrame(() => {
-        const target = panelEl && panelEl.querySelector('#gem-settings-' + scrollTo);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      const tabId = resolveSettingsTabForScrollTarget(scrollTo);
+      setActiveSettingsTab(tabId, { persist: false });
+      requestAnimationFrame(() => scrollSettingsToTarget(scrollTo));
     }
   };
 

@@ -80,7 +80,7 @@
 
     item.innerHTML = `
       <div class="gem-settings-input-wrap">
-        <input type="text" class="highlight-term-text" value="${term}" />
+        <input type="text" class="e-input highlight-term-text" value="${term}" />
         <button type="button" class="gem-settings-regex-toggle ${isRegex ? 'gem-settings-regex-toggle--active' : ''}" title="Use regular expression" aria-pressed="${isRegex ? 'true' : 'false'}">.*</button>
       </div>
       <div class="highlight-term-controls">

@@ -173,6 +173,9 @@
     const selectedValue = getSelectedValue(options);
     if (!selectedValue) return;
     if (selectedValue === lastSelectedValue) return;
+    if (typeof window.gemPrepareLanguagePreviewScrollRestore === 'function') {
+      window.gemPrepareLanguagePreviewScrollRestore();
+    }
     lastSelectedValue = selectedValue;
     showOverlay('language-change');
   }

@@ -2936,7 +2936,7 @@ console.log("[Gem] recent-campaigns.js loaded");
         </div>
         <div class="gem-recent-campaigns-panel-content gem-scrollable">
           <div class="gem-recent-campaigns-controls">
-            <input type="text" class="gem-recent-campaigns-search" placeholder="Search campaigns" aria-label="Search recent campaigns" />
+            <input type="text" class="e-input gem-recent-campaigns-search" placeholder="Search campaigns" aria-label="Search recent campaigns" />
           </div>
           <div class="gem-recent-campaign-language-filters"></div>
           <div class="gem-recent-campaigns-list"></div>

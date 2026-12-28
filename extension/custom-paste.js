@@ -406,6 +406,25 @@
     return probe;
   }
 
+  const BARE_TEXT_URL_TLDS = new Set(['com', 'net', 'org', 'edu', 'gov']);
+  const BARE_TEXT_URL_TLD_ALT = '(?:com|net|org|edu|gov)';
+
+  function bareDomainHostFromCandidate(candidate) {
+    let host = String(candidate || '').trim();
+    const cut = host.search(/[/?#]/);
+    if (cut !== -1) host = host.slice(0, cut);
+    return host;
+  }
+
+  /** Bare hostnames only (no scheme / www). Protocol and www URLs skip this check elsewhere. */
+  function bareTextUrlHasAllowedTld(candidate) {
+    const host = bareDomainHostFromCandidate(candidate);
+    if (!host) return false;
+    const m = host.match(/^[\w][\w.-]*\.([a-z]{2,})$/);
+    if (!m) return false;
+    return BARE_TEXT_URL_TLDS.has(m[1]);
+  }
+
   function isPlausibleMarkdownLinkTarget(dest) {
     const raw = String(dest || '').trim();
     if (!raw) return false;
@@ -415,8 +434,8 @@
     if (/^https?:\/\//i.test(probe)) return true;
     if (/^mailto:/i.test(probe)) return true;
     if (/^www\./i.test(probe)) return true;
-    if (/^[\w.-]+\.[a-zA-Z]{2,}([/?#]|$)/.test(probe)) return true;
-    return false;
+    if (!/^[\w][\w.-]*\.[a-z]{2,}([/?#]|$)/.test(probe)) return false;
+    return bareTextUrlHasAllowedTld(probe);
   }
 
   function textNodeMayContainMarkdown(text) {
@@ -448,7 +467,10 @@
     }
   }
 
-  const TEXT_URL_HINT_RE = /(?:https?:\/\/|www\.|[\w.-]+\.[a-zA-Z]{2,})/i;
+  const TEXT_URL_HINT_RE = new RegExp(
+    `(?:https?:\\/\\/|www\\.|[\\w.-]+\\.${BARE_TEXT_URL_TLD_ALT}\\b)`,
+    'i'
+  );
 
   function trimTrailingUrlPunctuation(url) {
     let t = String(url || "");
@@ -465,10 +487,14 @@
     const slice = text.slice(start);
     if (!slice) return null;
 
+    const bareDomainRe = new RegExp(
+      `^[\\w][\\w.-]*\\.${BARE_TEXT_URL_TLD_ALT}\\b[^\\s<>"']*`,
+      'i'
+    );
     const patterns = [
       /^https?:\/\/[^\s<>"']+/i,
       /^www\.[^\s<>"']+/i,
-      /^[\w][\w.-]*\.[a-zA-Z]{2,}[^\s<>"']*/,
+      bareDomainRe,
     ];
 
     for (const re of patterns) {
@@ -497,7 +523,8 @@
       if (idx !== -1 && idx < best) best = idx;
     }
     const tail = text.slice(from);
-    const dm = tail.search(/(?<![\w/@])[\w][\w.-]*\.[a-zA-Z]{2,}/);
+    const bareStartRe = new RegExp(`(?<![\\w/@])[\\w][\\w.-]*\\.${BARE_TEXT_URL_TLD_ALT}\\b`);
+    const dm = tail.search(bareStartRe);
     if (dm !== -1) {
       const idx = from + dm;
       if (idx < best) best = idx;

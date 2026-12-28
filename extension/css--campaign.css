@@ -119,6 +119,15 @@ gem-block-targeting .gem-bt-card-chips {
     max-width: 55%;
 }
 
+gem-block-targeting .gem-bt-card-chip--segment {
+  background: color-mix(in srgb, var(--token-primary-100, #e0e7ff) 70%, #fff);
+  color: var(--token-primary-700, #3730a3);
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 gem-block-targeting .gem-bt-card-chip--mobile-hide {
     background: color-mix(in srgb, #c9873a 25%, transparent);
     color: #8f5f1f;
@@ -1068,7 +1077,7 @@ vce-code-editor-toolbar .code-editor-toolbar-container {
     padding-left: 0 !important;
 }
 
-/* Campaign details overlay (hold Control+Option / Ctrl+Alt, or Campaign Details menu) */
+/* Campaign details overlay (double-tap Option / Alt, or Campaign Details menu) */
 .gem-campaign-details-overlay {
     position: fixed;
     inset: 0;

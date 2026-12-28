@@ -1,8 +1,8 @@
 // campaign-block-targeting.js
 // Content script that marks e-block elements in the preview iframe with
-// targeting attributes when the campaign draft/handshake data includes targeting info.
-// Runs on page load (handshake cache first), on each draft save (postMessage),
-// and re-applies automatically when Emarsys re-renders blocks.
+// targeting attributes from the live editor store, saved draft payloads, and
+// content-blocks snapshots (merged by block id, live data wins).
+// Re-applies on preview rebuild, block list changes, draft save, and store updates.
 // Also reacts to user edits in the Block targeting dialog.
 (function () {
   const IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe-desktop';
@@ -13,6 +13,9 @@
   const BUTTON_GROUP_SELECTOR = 'cb-campaign-preview .e-buttongroup';
   const ANCHOR_SELECTOR = 'cb-highlight-editables-switch';
   const SNAPSHOT_CACHED_SOURCE = 'gem-content-blocks-snapshot-cached';
+  const LIVE_BLOCKS_REQUEST_SOURCE = 'gem-live-blocks-request';
+  const LIVE_BLOCKS_RESPONSE_SOURCE = 'gem-live-blocks-response';
+  const CAMPAIGN_BLOCKS_CHANGED_TYPE = 'gem-campaign-blocks-changed';
 
   const STORAGE_PREVIEW_ENABLED = 'gemBlockTargetingPreviewEnabled';
   const STORAGE_VISIBILITY = 'gemBlockTargetingVisibility';
@@ -202,6 +205,10 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
   let previewContainerObserved = null;
   let previewRebuildApplyTimer = null;
   let applyWhenReadyTimer = null;
+  let previewBlockListObserver = null;
+  let previewBlockListObserved = null;
+  let previewBlockCountTimer = null;
+  let lastPreviewBlockCount = -1;
   const blockDisplayNameCache = new Map();
 
   function getCampaignIdFromUrl() {
@@ -324,6 +331,140 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     });
   }
 
+  function ingestBlocksIntoMap(byId, blocks) {
+    if (!byId || !Array.isArray(blocks)) return;
+    blocks.forEach((block) => {
+      if (!block || block._id == null) return;
+      const id = String(block._id);
+      const prev = byId.get(id);
+      byId.set(id, prev ? mergeBlockRecord(block, prev) : block);
+    });
+  }
+
+  function countPreviewBlocksInDom() {
+    const iframeDoc = getIframeDoc();
+    if (!iframeDoc) return -1;
+    const container = iframeDoc.querySelector('[e-blocks-container]');
+    if (!container) return -1;
+    return container.querySelectorAll('[e-block]').length;
+  }
+
+  function requestLiveSlimBlocks(preferredLang) {
+    return new Promise((resolve) => {
+      const requestId = 'gem-live-blocks-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      const onMessage = (event) => {
+        const data = event.data;
+        if (!data || data.source !== LIVE_BLOCKS_RESPONSE_SOURCE || data.requestId !== requestId) return;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(data);
+      };
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        resolve({ ok: false, error: 'Reading blocks from the editor timed out.' });
+      }, 4000);
+      window.addEventListener('message', onMessage);
+      try {
+        window.postMessage({
+          source: LIVE_BLOCKS_REQUEST_SOURCE,
+          requestId,
+          locale: preferredLang || null,
+        }, '*');
+      } catch (err) {
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve({ ok: false, error: err && err.message ? err.message : 'Could not read blocks from the editor.' });
+      }
+    });
+  }
+
+  function collectDraftStorageIds(campaignId, snapshot) {
+    const ids = [];
+    const seen = new Set();
+    const add = (value) => {
+      const id = String(value || '').trim();
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      ids.push(id);
+    };
+    add(campaignId);
+    if (snapshot) {
+      const campaign = snapshot.campaign || snapshot;
+      if (campaign && typeof campaign === 'object') {
+        add(campaign.suite_campaign_id);
+        add(campaign.id);
+        add(campaign.campaign_id);
+      }
+    }
+    return ids;
+  }
+
+  async function resolveTargetingBlockList(campaignId, lang) {
+    let snapshot =
+      getCachedSnapshot([campaignId]) ||
+      lastCampaignSnapshot ||
+      null;
+    if (!snapshot && campaignId && typeof window.gemWaitForContentBlocksSnapshot === 'function') {
+      snapshot = await window.gemWaitForContentBlocksSnapshot(campaignId, 2000);
+    }
+    if (!snapshot && typeof window.gemFetchContentBlocksSnapshot === 'function') {
+      const sessionId = getSessionIdFromUrl();
+      if (sessionId && campaignId) {
+        const fetchResult = await window.gemFetchContentBlocksSnapshot(campaignId, sessionId);
+        if (fetchResult && fetchResult.ok) {
+          snapshot = fetchResult.campaign
+            ? { campaign: fetchResult.campaign }
+            : fetchResult.snapshot || null;
+        }
+      }
+    }
+    if (snapshot) lastCampaignSnapshot = snapshot;
+    const handshakeBlocks = snapshot ? extractBlocksFromSnapshot(snapshot, lang) : null;
+    const storageIds = collectDraftStorageIds(campaignId, snapshot);
+    const draftBlocks = await readDraftStorage(storageIds, lang);
+    const live = await requestLiveSlimBlocks(lang);
+
+    const byId = new Map();
+    ingestBlocksIntoMap(byId, handshakeBlocks);
+    ingestBlocksIntoMap(byId, draftBlocks);
+    if (live && live.ok && Array.isArray(live.blocks)) {
+      ingestBlocksIntoMap(byId, live.blocks);
+    }
+
+    const blocks = byId.size ? Array.from(byId.values()) : null;
+    const resolvedLang =
+      (live && live.ok && live.locale) ||
+      lang ||
+      getSelectedLanguage();
+
+    if (live && live.ok && Array.isArray(live.blocks) && Array.isArray(handshakeBlocks)) {
+      if (live.blocks.length !== handshakeBlocks.length) {
+        console.log(
+          '[Gem][BlockTargeting] Live editor block count',
+          live.blocks.length,
+          '| handshake snapshot',
+          handshakeBlocks.length
+        );
+      }
+      const domCount = countPreviewBlocksInDom();
+      if (domCount >= 0 && domCount !== live.blocks.length) {
+        console.log(
+          '[Gem][BlockTargeting] Preview DOM block count',
+          domCount,
+          '| live editor',
+          live.blocks.length
+        );
+      }
+    }
+
+    return {
+      blocks,
+      snapshot,
+      lang: resolvedLang,
+      hadLive: !!(live && live.ok && live.blocks && live.blocks.length),
+    };
+  }
+
   function snapshotMatchesCampaignPage(snapshot, urlCampaignId) {
     const urlId = String(urlCampaignId || '').trim();
     if (!urlId || !snapshot) return !!urlId;
@@ -392,6 +533,39 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     if (!targeting || !targeting.content) return '';
     const visibility = targeting.content.visibility;
     return visibility != null ? String(visibility) : '';
+  }
+
+  function getTargetingAudienceType(targeting) {
+    if (!targeting || targeting.type == null) return '';
+    return String(targeting.type).trim().toLowerCase();
+  }
+
+  function getTargetingSegmentId(targeting) {
+    if (!targeting || !targeting.content) return '';
+    const seg = targeting.content.segment;
+    if (seg == null) return '';
+    if (typeof seg === 'object') {
+      const id = seg.id ?? seg._id ?? seg.segment ?? seg.segment_id ?? seg.value;
+      return id != null ? String(id).trim() : '';
+    }
+    return String(seg).trim();
+  }
+
+  function resolveSegmentLabel(segmentId) {
+    const id = String(segmentId || '').trim();
+    if (!id) return '';
+    if (typeof window.gemResolveSegmentDisplayName === 'function') {
+      const name = String(window.gemResolveSegmentDisplayName(id) || '').trim();
+      if (name) return name;
+    }
+    return id;
+  }
+
+  function formatTargetingAudienceTypeLabel(type) {
+    const value = String(type || '').trim().toLowerCase();
+    if (!value) return '';
+    if (value === 'segment') return 'Segment';
+    return toTitleCase(value);
   }
 
   function countVisibilityBlocks(blocks) {
@@ -549,7 +723,7 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     if (!targeting || typeof targeting !== 'object') return rows;
 
     Object.keys(targeting).forEach((key) => {
-      if (key === 'content') return;
+      if (key === 'content' || key === 'type') return;
       const value = targeting[key];
       const label = prefix ? `${prefix} ${key}` : key;
       if (value != null && typeof value === 'object' && !Array.isArray(value)) {
@@ -571,15 +745,24 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
 
   function formatTargetingRules(targeting) {
     const rows = [];
-    const visibility = getBlockVisibility(targeting);
-    if (visibility && visibility !== '\u2026') {
+    const audienceType = getTargetingAudienceType(targeting);
+    if (audienceType) {
       rows.push({
-        label: 'Visibility',
-        value: visibility === 'show' ? 'Show this block' : visibility === 'hide' ? 'Hide this block' : visibility,
+        label: 'Condition',
+        value: formatTargetingAudienceTypeLabel(audienceType),
       });
-    } else if (visibility === '\u2026') {
-      rows.push({ label: 'Visibility', value: 'Unknown (pending save)' });
     }
+
+    if (audienceType === 'segment') {
+      const segmentId = getTargetingSegmentId(targeting);
+      if (segmentId) {
+        rows.push({
+          label: 'Segment',
+          value: resolveSegmentLabel(segmentId),
+        });
+      }
+    }
+
     collectTargetingRuleRows(targeting).forEach((row) => rows.push(row));
     return rows;
   }
@@ -611,12 +794,16 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
       const mobileHiddenFields = getHideOnMobileFlags(block)
         .filter((flag) => flag.fieldKey)
         .map((flag) => flag.fieldKey);
+      const audienceType = block.targeting ? getTargetingAudienceType(block.targeting) : '';
+      const segmentId = block.targeting ? getTargetingSegmentId(block.targeting) : '';
       const rules = block.targeting ? formatTargetingRules(block.targeting) : [];
       formatMobileHideRules(block).forEach((row) => rules.push(row));
       return {
         _id: block._id,
         name: resolveBlockName(block, templateIndex),
         visibility,
+        audienceType,
+        segmentId,
         hasMobileHide: blockHasMobileHide(block),
         mobileHiddenFields,
         targeting: block.targeting,
@@ -1252,18 +1439,19 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
   }
 
   function updateBlockTargeting(blockId, targeting) {
-    if (!lastBlocks) return;
+    const block = ensureBlockRecord(blockId);
+    if (!block) return;
 
-    const block = lastBlocks.find((b) => b && b._id === blockId);
-    if (block) {
-      if (targeting) {
-        block.targeting = targeting;
-      } else {
-        delete block.targeting;
-      }
+    if (targeting) {
+      block.targeting = targeting;
+    } else {
+      delete block.targeting;
     }
 
     applyTargeting(lastBlocks);
+    setTimeout(() => {
+      void applyTargetingData();
+    }, 350);
   }
 
   function isBlockTargetingDialog(el) {
@@ -1274,6 +1462,16 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
 
   function wireBlockTargetingDialog(dialog) {
     if (dialog._gemBlockTargetingListener) return;
+
+    if (typeof window.gemIngestSegmentNamesFromBlockTargetingDialog === 'function') {
+      window.gemIngestSegmentNamesFromBlockTargetingDialog(dialog);
+    }
+    if (typeof window.gemRefreshSegmentNameCache === 'function') {
+      window.gemRefreshSegmentNameCache();
+    }
+    if (typeof window.gemRefreshBlockTargetingFromLiveStore === 'function') {
+      window.gemRefreshBlockTargetingFromLiveStore();
+    }
 
     dialog._gemBlockTargetingListener = (e) => {
       const btn = e.target && e.target.closest && e.target.closest('button.e-btn');
@@ -1345,17 +1543,26 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     });
   }
 
-  function readDraftStorage(campaignId, lang) {
+  function readDraftStorage(campaignIds, lang) {
     return new Promise((resolve) => {
-      const storageKey = DRAFT_KEY_PREFIX + campaignId;
+      const ids = (Array.isArray(campaignIds) ? campaignIds : [campaignIds])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean);
+      if (!ids.length || !lang) {
+        resolve(null);
+        return;
+      }
+      const storageKeys = ids.map((id) => DRAFT_KEY_PREFIX + id);
       try {
-        chrome.storage.local.get(storageKey, (result) => {
-          const entry = result[storageKey];
-          if (entry && entry.contents && Array.isArray(entry.contents[lang])) {
-            resolve(entry.contents[lang]);
-          } else {
-            resolve(null);
+        chrome.storage.local.get(storageKeys, (result) => {
+          for (let i = 0; i < storageKeys.length; i += 1) {
+            const entry = result[storageKeys[i]];
+            if (entry && entry.contents && Array.isArray(entry.contents[lang])) {
+              resolve(entry.contents[lang]);
+              return;
+            }
           }
+          resolve(null);
         });
       } catch (_) {
         resolve(null);
@@ -1363,81 +1570,36 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     });
   }
 
-  async function resolveBlocksFromHandshake(campaignId, suiteCampaignId) {
-    if (!campaignId && !suiteCampaignId) return { blocks: null, snapshot: null };
-
-    let snapshot = getCachedSnapshot([campaignId, suiteCampaignId]);
-    if (!snapshot && campaignId && typeof window.gemWaitForContentBlocksSnapshot === 'function') {
-      snapshot = await window.gemWaitForContentBlocksSnapshot(campaignId, 2000);
-    }
-    if (!snapshot && typeof window.gemFetchContentBlocksSnapshot === 'function') {
-      const sessionId = getSessionIdFromUrl();
-      const fetchId = campaignId || suiteCampaignId;
-      if (sessionId && fetchId) {
-        const fetchResult = await window.gemFetchContentBlocksSnapshot(fetchId, sessionId);
-        if (fetchResult && fetchResult.ok) {
-          snapshot = fetchResult.campaign
-            ? { campaign: fetchResult.campaign }
-            : fetchResult.snapshot || null;
-        }
-      }
-    }
-
-    const lang = getSelectedLanguage();
-    const blocks = snapshot ? extractBlocksFromSnapshot(snapshot, lang) : null;
-    return { blocks, snapshot, lang };
-  }
-
   async function applyTargetingDataAfterDraftSave(draftData) {
-    const campaignId = getCampaignIdFromUrl();
     const suiteCampaignId = draftData && draftData.suiteCampaignId;
-    const lang = (draftData && draftData.selectedLanguage) || getSelectedLanguage();
-
-    if (lang && draftData && draftData.blocksByLanguage && Array.isArray(draftData.blocksByLanguage[lang])) {
+    if (suiteCampaignId && draftData.blocksByLanguage) {
+      const campaignId = getCampaignIdFromUrl();
       const snapshot = getCachedSnapshot([campaignId, suiteCampaignId]) || lastCampaignSnapshot;
-      applyBlocksFromSource(draftData.blocksByLanguage[lang], snapshot, lang);
-      return;
+      if (snapshot) lastCampaignSnapshot = snapshot;
     }
-
-    if (lang && (campaignId || suiteCampaignId)) {
-      const snapshot = getCachedSnapshot([campaignId, suiteCampaignId]);
-      if (snapshot) {
-        lastCampaignSnapshot = snapshot;
-        const blocks = extractBlocksFromSnapshot(snapshot, lang);
-        if (blocks) {
-          applyBlocksFromSource(blocks, snapshot, lang);
-          return;
-        }
-      }
-    }
-
+    clearToolbarHintsObservers();
     await applyTargetingData();
+    setTimeout(refreshPanelAfterPreviewNames, 400);
   }
 
   async function applyTargetingData() {
     const campaignId = getCampaignIdFromUrl();
     const lang = getSelectedLanguage();
 
+    if (typeof window.gemRefreshSegmentNameCache === 'function') {
+      window.gemRefreshSegmentNameCache();
+    }
+
     if (!campaignId || !lang) {
       applyFromToolbarHints();
       return;
     }
 
-    try {
-      const handshakeResult = await resolveBlocksFromHandshake(campaignId);
-      if (handshakeResult.blocks) {
-        clearToolbarHintsObservers();
-        applyBlocksFromSource(handshakeResult.blocks, handshakeResult.snapshot, handshakeResult.lang);
-        return;
-      }
-    } catch (_) {}
-
-    const draftBlocks = await readDraftStorage(campaignId, lang);
-    if (draftBlocks) {
+    const resolved = await resolveTargetingBlockList(campaignId, lang);
+    if (resolved && Array.isArray(resolved.blocks) && resolved.blocks.length) {
       clearToolbarHintsObservers();
-      const snapshot = getCachedSnapshot(campaignId) || lastCampaignSnapshot;
-      if (snapshot) lastCampaignSnapshot = snapshot;
-      applyBlocksFromSource(draftBlocks, snapshot, lang);
+      if (resolved.snapshot) lastCampaignSnapshot = resolved.snapshot;
+      applyBlocksFromSource(resolved.blocks, resolved.snapshot, resolved.lang);
       return;
     }
 
@@ -1659,6 +1821,7 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
           if (previewEnabled) {
             refreshPreviewSettingsInPreviewIframe();
           }
+          bindPreviewBlockCountObserver(iframe);
           applyTargetingData();
           return;
         }
@@ -1672,14 +1835,53 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
     check();
   }
 
+  function bindPreviewBlockCountObserver(iframe) {
+    let iframeDoc = null;
+    try {
+      iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+    } catch (_) {
+      return;
+    }
+    const container = iframeDoc && iframeDoc.querySelector('[e-blocks-container]');
+    if (!container) return;
+
+    if (previewBlockListObserved === container && previewBlockListObserver) return;
+
+    if (previewBlockListObserver) {
+      previewBlockListObserver.disconnect();
+      previewBlockListObserver = null;
+    }
+
+    previewBlockListObserved = container;
+    lastPreviewBlockCount = container.querySelectorAll('[e-block]').length;
+
+    const scheduleRefreshForBlockCount = () => {
+      if (previewBlockCountTimer) clearTimeout(previewBlockCountTimer);
+      previewBlockCountTimer = setTimeout(() => {
+        previewBlockCountTimer = null;
+        const count = container.querySelectorAll('[e-block]').length;
+        if (count === lastPreviewBlockCount) return;
+        lastPreviewBlockCount = count;
+        void applyTargetingData();
+      }, 200);
+    };
+
+    previewBlockListObserver = new MutationObserver(scheduleRefreshForBlockCount);
+    previewBlockListObserver.observe(container, { childList: true, subtree: true });
+  }
+
   window.addEventListener('message', (e) => {
     if (!e.data) return;
+
+    if (e.data.type === CAMPAIGN_BLOCKS_CHANGED_TYPE) {
+      void applyTargetingData();
+      return;
+    }
 
     if (e.data.type === 'gem-draft-saved') {
       try {
         clearToolbarHintsObservers();
         void applyTargetingDataAfterDraftSave(e.data);
-        setTimeout(refreshPanelAfterPreviewNames, 400);
       } catch (_) {}
       return;
     }
@@ -1811,6 +2013,10 @@ html[data-gem-bt-preview="on"][data-gem-bt-visibility="show-on-hover"] ${VISIBIL
 
   window.gemFormatBlockTargetingRules = function gemFormatBlockTargetingRules(targeting) {
     return formatTargetingRules(targeting);
+  };
+
+  window.gemRefreshBlockTargetingFromLiveStore = function gemRefreshBlockTargetingFromLiveStore() {
+    void applyTargetingData();
   };
 
   console.log('[Gem][BlockVisibility] Initialized.');

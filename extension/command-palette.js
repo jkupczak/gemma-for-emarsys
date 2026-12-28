@@ -43,6 +43,7 @@ console.log('[Gem] command-palette.js loaded');
     { id: 'gemma:notes', label: 'Gemma Notes', sectionId: 'gemma-functions', sectionTitle: 'Gemma Functions' },
     { id: 'gemma:bookmarks', label: 'Gemma Bookmarks', sectionId: 'gemma-functions', sectionTitle: 'Gemma Functions' },
     { id: 'gemma:recent-campaigns', label: 'Gemma Campaigns', sectionId: 'gemma-functions', sectionTitle: 'Gemma Functions' },
+    { id: 'gemma:gem-check', label: 'Gemma Check', sectionId: 'gemma-functions', sectionTitle: 'Gemma Functions' },
     { id: 'gemma:settings', label: 'Gemma Settings', sectionId: 'gemma-functions', sectionTitle: 'Gemma Functions' },
   ];
   const BOOKMARKS_STORAGE_KEY = 'gemBookmarks';
@@ -443,6 +444,32 @@ console.log('[Gem] command-palette.js loaded');
       );
   }
 
+  function buildLanguageSyncCommand() {
+    if (!isCampaignPage()) return [];
+    if (typeof window.gemGetSelectedLanguageValue !== 'function') return [];
+    const current = String(window.gemGetSelectedLanguageValue() || '').trim();
+    if (!current) return [];
+    if (typeof window.gemGetCampaignLanguages === 'function') {
+      const languages = window.gemGetCampaignLanguages();
+      if (!Array.isArray(languages) || !languages.some((lang) => lang && lang.value === current)) {
+        return [];
+      }
+    }
+    return [
+      makeCommand({
+        id: 'language:sync-all-tabs',
+        sectionId: 'languages',
+        sectionTitle: 'Languages',
+        label: 'Sync current language to all open campaign tabs',
+        run: () => {
+          if (typeof window.gemSyncCurrentLanguageToAllCampaignTabs === 'function') {
+            window.gemSyncCurrentLanguageToAllCampaignTabs();
+          }
+        },
+      }),
+    ];
+  }
+
   function buildLanguageCommands() {
     if (!isCampaignPage()) return [];
     if (typeof window.gemGetCampaignLanguages !== 'function') return [];
@@ -454,21 +481,24 @@ console.log('[Gem] command-palette.js loaded');
         ? String(window.gemGetSelectedLanguageValue() || '').trim()
         : '';
 
-    return languages
-      .filter((lang) => lang.value && lang.value !== current)
-      .map((lang) =>
-        makeCommand({
-          id: `language:${lang.value}`,
-          sectionId: 'languages',
-          sectionTitle: 'Languages',
-          label: lang.label || lang.value,
-          run: () => {
-            if (typeof window.gemSelectLanguageByValue === 'function') {
-              void window.gemSelectLanguageByValue(lang.value);
-            }
-          },
-        })
-      );
+    return [
+      ...buildLanguageSyncCommand(),
+      ...languages
+        .filter((lang) => lang.value && lang.value !== current)
+        .map((lang) =>
+          makeCommand({
+            id: `language:${lang.value}`,
+            sectionId: 'languages',
+            sectionTitle: 'Languages',
+            label: lang.label || lang.value,
+            run: () => {
+              if (typeof window.gemSelectLanguageByValue === 'function') {
+                void window.gemSelectLanguageByValue(lang.value);
+              }
+            },
+          })
+        ),
+    ];
   }
 
   function buildVersionCommands() {
@@ -642,6 +672,11 @@ console.log('[Gem] command-palette.js loaded');
             typeof window.gemToggleRecentCampaignsPanel === 'function'
           ) {
             window.gemToggleRecentCampaignsPanel();
+          } else if (
+            def.id === 'gemma:gem-check' &&
+            typeof window.gemOpenGemmaCheck === 'function'
+          ) {
+            window.gemOpenGemmaCheck();
           } else if (def.id === 'gemma:settings' && typeof window.openGemmaSettings === 'function') {
             window.openGemmaSettings();
           }

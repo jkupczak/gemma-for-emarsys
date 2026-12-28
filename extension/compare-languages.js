@@ -453,6 +453,19 @@
     return false;
   }
 
+  async function selectLanguageByValueWithoutScrollRestore(targetValue) {
+    if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+      window.gemSetProgrammaticLanguageSwitch(true);
+    }
+    try {
+      return await selectLanguageByValue(targetValue);
+    } finally {
+      if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+        window.gemSetProgrammaticLanguageSwitch(false);
+      }
+    }
+  }
+
   function selectLanguageByValue(targetValue) {
     const value = String(targetValue || '').trim();
     if (!value) return Promise.resolve(false);
@@ -1094,7 +1107,7 @@
     if (!original) return;
     const current = String(currentAfterCapture || getSelectedLanguageValue() || '').trim();
     if (!current || current === original) return;
-    await selectLanguageByValue(original);
+    await selectLanguageByValueWithoutScrollRestore(original);
     try {
       await waitForEditorPreviewReady(original, getPreviewContent(), false);
     } catch (_) {}
@@ -1106,7 +1119,7 @@
     const wasSelected = getSelectedLanguageValue() === lang.value;
 
     if (!wasSelected) {
-      const selected = await selectLanguageByValue(lang.value);
+      const selected = await selectLanguageByValueWithoutScrollRestore(lang.value);
       if (!selected) {
         return { ...lang, html: '', error: 'Could not switch to this language' };
       }

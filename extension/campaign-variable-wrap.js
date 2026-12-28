@@ -8,12 +8,26 @@
   if (window.__gemCampaignVariableWrapInstalled) return;
   window.__gemCampaignVariableWrapInstalled = true;
 
-  const INPUT_SELECTOR = 'vce-variables-editor input[type="text"].variable-value';
+  const INPUT_SELECTOR = 'input[type="text"].variable-value';
   const WRAPPED_ATTR = 'data-gem-variable-wrap';
   const TEXTAREA_CLASS = 'gem-variable-wrap-textarea';
   const LINE_BREAKS_RE = /[\r\n]+/g;
+  const WRAPS_PER_FRAME = 24;
 
   const textareas = new Set();
+  /** @type {HTMLInputElement[]} */
+  let wrapQueue = [];
+  let wrapDrainScheduled = false;
+  let rowVisibleSubscribed = false;
+
+  function editorApi() {
+    return window.gemCampaignVariablesEditor || null;
+  }
+
+  function panelWorkActive() {
+    const api = editorApi();
+    return api ? api.isCampaignStyleSettingsPanelVisible() : true;
+  }
 
   function stripLineBreaks(value) {
     return String(value == null ? '' : value).replace(LINE_BREAKS_RE, '');
@@ -94,14 +108,84 @@
     });
   }
 
+  function wrapInputsInRow(row) {
+    if (!panelWorkActive() || !row || !row.querySelectorAll) return;
+    const api = editorApi();
+    if (api && !api.isVariablesEditorRow(row)) return;
+    row.querySelectorAll(`${INPUT_SELECTOR}:not([${WRAPPED_ATTR}])`).forEach((input) => {
+      wrapInput(input);
+    });
+  }
+
+  function onRowBecameVisible(row) {
+    wrapInputsInRow(row);
+  }
+
+  function ensureRowVisibleSubscription() {
+    const api = editorApi();
+    if (!api || rowVisibleSubscribed) return;
+    rowVisibleSubscribed = true;
+    api.subscribeVisibleVariableRows(onRowBecameVisible);
+  }
+
+  function scheduleWrapDrain() {
+    if (wrapDrainScheduled) return;
+    wrapDrainScheduled = true;
+    requestAnimationFrame(drainWrapQueue);
+  }
+
+  function drainWrapQueue() {
+    const batch = wrapQueue.splice(0, WRAPS_PER_FRAME);
+    batch.forEach(wrapInput);
+    if (wrapQueue.length) {
+      requestAnimationFrame(drainWrapQueue);
+      return;
+    }
+    wrapDrainScheduled = false;
+  }
+
+  function enqueueWraps(inputs) {
+    const seen = new Set(wrapQueue);
+    inputs.forEach((input) => {
+      if (!input || input.hasAttribute(WRAPPED_ATTR) || seen.has(input)) return;
+      seen.add(input);
+      wrapQueue.push(input);
+    });
+    if (wrapQueue.length) scheduleWrapDrain();
+  }
+
+  function mutationsAffectVariablesEditor(mutations) {
+    return mutations.some((mutation) => {
+      if (mutation.type !== 'childList' || !mutation.addedNodes.length) return false;
+      for (let i = 0; i < mutation.addedNodes.length; i++) {
+        const node = mutation.addedNodes[i];
+        if (node.nodeType !== 1) continue;
+        if (
+          node.matches &&
+          (node.matches('vce-variables-editor, cb-campaign-variables, input.variable-value') ||
+            node.matches('input[type="text"].variable-value'))
+        ) {
+          return true;
+        }
+        if (node.querySelector && node.querySelector('vce-variables-editor, input.variable-value')) return true;
+      }
+      return false;
+    });
+  }
+
   function scan() {
+    if (!panelWorkActive()) return;
     if (textareas.size) removeOrphans();
-    if (!document.querySelector('vce-variables-editor')) return;
-    document.querySelectorAll(`${INPUT_SELECTOR}:not([${WRAPPED_ATTR}])`).forEach(wrapInput);
+    const api = editorApi();
+    if (api) {
+      api.refreshVisibleRowScan();
+      return;
+    }
   }
 
   let scanScheduled = false;
   function scheduleScan() {
+    if (!panelWorkActive()) return;
     if (scanScheduled) return;
     scanScheduled = true;
     requestAnimationFrame(() => {
@@ -118,17 +202,24 @@
       if (!reset) return;
       const row = reset.closest('.variable-editor-row');
       const input = row && row.querySelector(`input[${WRAPPED_ATTR}]`);
-      if (!input || typeof input._gemVariablePull !== 'function') return;
-      requestAnimationFrame(input._gemVariablePull);
-      setTimeout(input._gemVariablePull, 100);
+      if (input && typeof input._gemVariablePull === 'function') {
+        requestAnimationFrame(input._gemVariablePull);
+        setTimeout(input._gemVariablePull, 100);
+      }
+      if (typeof window.gemRefreshCampaignVariablePaste === 'function') {
+        void window.gemRefreshCampaignVariablePaste();
+      }
     },
     true
   );
 
-  scan();
+  ensureRowVisibleSubscription();
+  scheduleScan();
   if (typeof window.gemDomWatchSubscribe === 'function') {
     window.gemDomWatchSubscribe(function (mutations) {
-      if (window.gemDomWatchHasStructuralChange(mutations)) scheduleScan();
+      if (!window.gemDomWatchHasStructuralChange(mutations)) return;
+      if (!mutationsAffectVariablesEditor(mutations)) return;
+      scheduleScan();
     });
   }
 })();

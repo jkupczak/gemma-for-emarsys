@@ -363,4 +363,6 @@
 
   window.gemNormalizeEslScriptKey = normalizeEslScriptKey;
   window.gemExtractEslUsageFromEmail = extractEslUsageFromEmail;
+  window.gemGetScriptFromBodyTokenSpan = getScriptFromBodyTokenSpan;
+  window.gemDecodeTokenContentAttribute = decodeTokenContentAttribute;
 })();

@@ -87,6 +87,7 @@
     unbindShortcutsModalEscape();
 
     const mod = window.GEM_MOD_KEY || 'CTRL';
+    const altMod = window.GEM_IS_MAC ? 'Option' : 'Alt';
     const userShortcutRows = getUserCreatedShortcutRows(userBindings);
 
     const modal = document.createElement('div');
@@ -116,6 +117,8 @@
           [`${mod}+Shift+M`, 'Toggle Mobile Sidepanel'],
           [`${mod}+Shift+,`, 'Previous language version (when language selector is available)'],
           [`${mod}+Shift+.`, 'Next language version (when language selector is available)'],
+          [`${mod}+${altMod}+Shift+,`, 'Previous language in this tab, then sync that locale to other open campaign editors'],
+          [`${mod}+${altMod}+Shift+.`, 'Next language in this tab, then sync that locale to other open campaign editors'],
           ['Esc', 'Close Gemma modals and panels that support it']
         ])}
 
@@ -123,8 +126,10 @@
           [`${mod}+S`, 'Save the current email'],
           [`${mod}+Shift+V`, 'Paste plain text (bypass Rich Paste formatting)'],
           [`Hold ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Temporarily hide preview overlays (links, Text Hints, ALT text, visibility, editables, preflight text alerts, ESL/personalization token chrome)'],
-          [`Hold ${window.GEM_IS_MAC ? 'Option+Shift' : 'Alt+Shift'}`, 'Same as Option/Alt peek, and hide blocks set to “Hide this block” in block targeting'],
-          [`Hold ${window.GEM_IS_MAC ? 'Control+Option' : 'Ctrl+Alt'}`, 'Show campaign details overlay'],
+          [`Hold ${window.GEM_IS_MAC ? 'Option+Shift' : 'Alt+Shift'}`, 'While peeking: also hide blocks set to “Hide this block” in block targeting'],
+          [`Hold ${window.GEM_IS_MAC ? 'Control' : 'Ctrl'}`, 'While peeking: show raw ESL/personalization token code in the desktop preview'],
+          [`Hold ${window.GEM_IS_MAC ? 'Control+Option+Shift' : 'Ctrl+Alt+Shift'}`, 'While peeking: hide overlays, simulate targeted block hides, and expand tokens'],
+          [`Double-tap ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Open campaign details overlay (double-tap again to close)'],
           ['Esc', 'Close the campaign details overlay'],
           ...getSnippetContextMenuShortcutRows(mod, requireMod)
         ])}

@@ -5,6 +5,9 @@
 (function () {
   const DRAFT_URL_PATTERN = /\/api\/multilanguage-campaigns\/[^/]+\/draft/;
   const HANDSHAKE_URL_PATTERN = /\/api\/handshake\/token\/campaigns\/([^/?#]+)/;
+  const RECIPIENTS_SEGMENTS_PATTERN = /\/api\/recipients\/segments(?:[/?#]|$)/;
+  const RECIPIENTS_SEGMENTS_URL = 'https://content-blocks.gservice.emarsys.net/api/recipients/segments';
+  const nativeFetch = window.fetch.bind(window);
 
   window.__gemContentBlocksSnapshots = window.__gemContentBlocksSnapshots || {};
   window.__gemContentBlocksAuthToken = window.__gemContentBlocksAuthToken || '';
@@ -23,10 +26,23 @@
   const BLOCK_PASTE_RESPONSE = 'gem-block-paste-response';
   const TEMPLATE_REQUEST = 'gem-campaign-template-request';
   const TEMPLATE_RESPONSE = 'gem-campaign-template-response';
+  const LIVE_BLOCKS_REQUEST = 'gem-live-blocks-request';
+  const LIVE_BLOCKS_RESPONSE = 'gem-live-blocks-response';
+  const VARIABLE_COPY_REQUEST = 'gem-campaign-variable-copy-request';
+  const VARIABLE_COPY_RESPONSE = 'gem-campaign-variable-copy-response';
+  const VARIABLE_PASTE_REQUEST = 'gem-campaign-variable-paste-request';
+  const VARIABLE_PASTE_RESPONSE = 'gem-campaign-variable-paste-response';
+  const VARIABLE_DUPLICATE_REQUEST = 'gem-campaign-variable-duplicate-request';
+  const VARIABLE_DUPLICATE_RESPONSE = 'gem-campaign-variable-duplicate-response';
+  const VARIABLE_UNDO_REQUEST = 'gem-campaign-variable-undo-request';
+  const VARIABLE_UNDO_RESPONSE = 'gem-campaign-variable-undo-response';
+  const VARIABLE_META_REQUEST = 'gem-campaign-variable-meta-request';
+  const VARIABLE_META_RESPONSE = 'gem-campaign-variable-meta-response';
   const UPDATE_MULTILANGUAGE = '[UPDATER]UPDATE_MULTILANGUAGE';
 
   let draftFillUndoBody = '';
   let draftFillUndoCampaignId = '';
+  let recipientsSegmentsPrefetchPromise = null;
 
   function cacheCampaignSnapshot(campaignId, data) {
     const id = String(campaignId || '').trim();
@@ -68,10 +84,74 @@
     } catch (_) {}
   }
 
+  function getFlippersHeader() {
+    try {
+      const flippers =
+        (window.e && window.e.config && window.e.config.flippers) ||
+        (window.contentBlocks && window.contentBlocks.config && window.contentBlocks.config.flippers);
+      if (Array.isArray(flippers) && flippers.length) {
+        return flippers.join(',');
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function prefetchRecipientsSegmentsCatalog() {
+    const token = String(window.__gemContentBlocksAuthToken || '').trim();
+    if (!token) return null;
+    if (recipientsSegmentsPrefetchPromise) return recipientsSegmentsPrefetchPromise;
+
+    const headers = {
+      accept: 'application/json, text/plain, */*',
+      authorization: 'Bearer ' + token,
+      'x-auth': token,
+    };
+    const flippers = getFlippersHeader();
+    if (flippers) headers.flippers = flippers;
+
+    recipientsSegmentsPrefetchPromise = nativeFetch(RECIPIENTS_SEGMENTS_URL, {
+      method: 'GET',
+      headers: headers,
+      credentials: 'include',
+    })
+      .then(function (res) {
+        if (!res.ok) {
+          recipientsSegmentsPrefetchPromise = null;
+          return null;
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (data) postRecipientsSegmentsLoaded(data);
+        return data;
+      })
+      .catch(function () {
+        recipientsSegmentsPrefetchPromise = null;
+        return null;
+      });
+
+    return recipientsSegmentsPrefetchPromise;
+  }
+
   function rememberDraftAuth(auth) {
     const token = String(auth || '').replace(/^Bearer\s+/i, '').trim();
     if (!token) return;
+    const hadToken = String(window.__gemContentBlocksAuthToken || '').trim();
     window.__gemContentBlocksAuthToken = token;
+    if (!hadToken || hadToken !== token) {
+      prefetchRecipientsSegmentsCatalog();
+    }
+  }
+
+  function postRecipientsSegmentsLoaded(data) {
+    const segments = Array.isArray(data) ? data : null;
+    if (!segments || !segments.length) return;
+    try {
+      window.postMessage({
+        type: 'gem-recipients-segments-loaded',
+        segments,
+      }, '*');
+    } catch (_) {}
   }
 
   function postDraftSaveRequest(url, body) {
@@ -281,6 +361,12 @@
           return response;
         }
       }
+      if (RECIPIENTS_SEGMENTS_PATTERN.test(url)) {
+        try {
+          const data = await response.clone().json();
+          postRecipientsSegmentsLoaded(data);
+        } catch (_) {}
+      }
     } catch (_) {}
     return response;
   };
@@ -330,6 +416,15 @@
         try {
           const data = JSON.parse(this.responseText);
           handleDraftResponse(url, data);
+        } catch (_) {}
+      });
+    }
+
+    if (url && RECIPIENTS_SEGMENTS_PATTERN.test(url)) {
+      this.addEventListener('load', function () {
+        try {
+          const data = JSON.parse(this.responseText);
+          postRecipientsSegmentsLoaded(data);
         } catch (_) {}
       });
     }
@@ -496,6 +591,12 @@
     if (!loaded.ok) return Object.assign({ canUndo: !!draftFillUndoBody }, loaded);
 
     rememberDraftFillUndo(previous.body, previous.campaignId || campaignIdFromPayload({ campaign: previousCampaign }));
+    try {
+      const editor = editorApi();
+      const state = editor && readStoreState(editor.store);
+      const locale = state && state.core && state.core.selectedLocale;
+      notifyCampaignBlocksChanged(locale);
+    } catch (_) {}
     return { ok: true, canUndo: true };
   }
 
@@ -642,11 +743,52 @@
     content.blocks = content.blocks.slice(0, at).concat(inserted, content.blocks.slice(at));
     const loaded = commitLoadedCampaign(campaign);
     if (!loaded.ok) return loaded;
+    notifyCampaignBlocksChanged(locale);
     return Object.assign({
       count: inserted.length,
       locale: locale || '',
       blockIds: inserted.map(function (block) { return block && block._id != null ? String(block._id) : ''; }).filter(Boolean),
     }, loaded);
+  }
+
+  function notifyCampaignBlocksChanged(locale) {
+    try {
+      window.postMessage({
+        type: 'gem-campaign-blocks-changed',
+        locale: locale != null ? String(locale) : null,
+      }, '*');
+    } catch (_) {}
+  }
+
+  function readLiveSlimBlocks(preferredLang) {
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    const core = state && state.core;
+    const campaign = core && core.campaign;
+    const locale = String(preferredLang || (core && core.selectedLocale) || '').trim();
+    if (!locale) {
+      return { ok: false, error: 'The active language is not available yet.' };
+    }
+    const content = campaign && campaign.contents && campaign.contents[locale];
+    const rawBlocks = content && Array.isArray(content.blocks) ? content.blocks : null;
+    if (!rawBlocks) {
+      return { ok: false, error: 'The current language does not have any blocks.' };
+    }
+    const blocks = rawBlocks.map(slimBlockForDraftStorage).filter(Boolean);
+    const campaignId = campaign && campaign._id != null ? String(campaign._id) : '';
+    const suiteCampaignId = campaign && campaign.suite_campaign_id != null
+      ? String(campaign.suite_campaign_id)
+      : '';
+    return {
+      ok: true,
+      locale,
+      campaignId,
+      suiteCampaignId,
+      blocks,
+    };
   }
 
   function readCurrentTemplateId() {
@@ -658,7 +800,509 @@
     const campaign = state && state.core && state.core.campaign;
     const templateId = campaign && campaign.template != null ? String(campaign.template) : '';
     if (!templateId) return { ok: false, error: 'This email does not have a template id.' };
-    return { ok: true, templateId: templateId };
+    const campaignId = campaign && campaign._id != null ? String(campaign._id) : '';
+    return { ok: true, templateId: templateId, campaignId: campaignId };
+  }
+
+  function variableDefinedInEditorState(state, variableName) {
+    const name = String(variableName || '').trim();
+    if (!name) return false;
+    const configs = state && state.core && state.core.template && state.core.template.variableConfigurations;
+    if (Array.isArray(configs)) {
+      return configs.some(function (entry) {
+        return entry && String(entry.id || '') === name;
+      });
+    }
+    return false;
+  }
+
+  function readVariableDefaultValue(state, variableName) {
+    const name = String(variableName || '');
+    const configs = state && state.core && state.core.template && state.core.template.variableConfigurations;
+    if (!Array.isArray(configs)) return '';
+    const entry = configs.find(function (cfg) {
+      return cfg && String(cfg.id || '') === name;
+    });
+    if (!entry) return '';
+    const def = entry.default_value != null ? entry.default_value : entry.defaultValue;
+    return def == null ? '' : String(def);
+  }
+
+  function readVariableValueFromContent(state, variables, variableName) {
+    const name = String(variableName || '');
+    const defaultValue = readVariableDefaultValue(state, name);
+    if (!variables || typeof variables !== 'object') return defaultValue;
+    if (!Object.prototype.hasOwnProperty.call(variables, name)) return defaultValue;
+    const raw = variables[name];
+    if (raw == null) return defaultValue;
+    const stored = String(raw);
+    if (stored === '') return defaultValue;
+    return stored;
+  }
+
+  function variableStoredValueEqualsDefault(state, variables, variableName) {
+    const name = String(variableName || '');
+    if (!variables || !Object.prototype.hasOwnProperty.call(variables, name)) return true;
+    const raw = variables[name];
+    if (raw == null || String(raw) === '') return true;
+    return String(raw) === readVariableDefaultValue(state, name);
+  }
+
+  function getVariableConfiguration(state, variableName) {
+    const name = String(variableName || '');
+    const configs = state && state.core && state.core.template && state.core.template.variableConfigurations;
+    if (!Array.isArray(configs)) return null;
+    return (
+      configs.find(function (cfg) {
+        return cfg && String(cfg.id || '') === name;
+      }) || null
+    );
+  }
+
+  function cssEscapeIdentifier(value) {
+    const raw = String(value || '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(raw);
+    return raw.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+  }
+
+  function readVariableSelectLabelFromDom(variableName) {
+    const inputId = 'variables-editor-input-' + String(variableName || '').trim();
+    const escapedId = cssEscapeIdentifier(inputId);
+    const panels = document.querySelectorAll('cb-campaign-variables');
+    for (let i = 0; i < panels.length; i++) {
+      const root = panels[i].shadowRoot || panels[i];
+      if (!root || typeof root.querySelector !== 'function') continue;
+
+      const nativeSelect =
+        root.querySelector('select#' + escapedId) || root.querySelector('select[id="' + inputId + '"]');
+      if (nativeSelect && nativeSelect.options && nativeSelect.selectedIndex >= 0) {
+        const label = nativeSelect.options[nativeSelect.selectedIndex].textContent;
+        if (label && String(label).trim()) return String(label).trim();
+      }
+
+      const eSelect =
+        root.querySelector('e-select#' + escapedId) ||
+        root.querySelector('#' + escapedId + ' e-select') ||
+        root.querySelector('[id="' + inputId + '"] e-select');
+      if (eSelect && eSelect.querySelectorAll) {
+        const options = eSelect.querySelectorAll('e-select-option');
+        for (let j = 0; j < options.length; j++) {
+          const opt = options[j];
+          const isSelected =
+            opt.hasAttribute('selected') ||
+            opt.getAttribute('selected') === 'true' ||
+            opt.getAttribute('selected') === '';
+          if (!isSelected) continue;
+          const text = (opt.textContent || '').trim();
+          if (text) return text;
+        }
+      }
+    }
+    return '';
+  }
+
+  function resolveSelectOptionLabel(config, storedValue) {
+    if (!config || config.type !== 'select') return null;
+    const options = config.type_config && config.type_config.options;
+    if (!Array.isArray(options)) return null;
+    const raw = storedValue == null ? '' : String(storedValue);
+    const match = options.find(function (opt) {
+      return String(opt && opt.value != null ? opt.value : '') === raw;
+    });
+    if (!match) return null;
+    if (match.name != null && String(match.name) !== '') return String(match.name);
+    if (match.label != null && String(match.label) !== '') return String(match.label);
+    return raw;
+  }
+
+  function formatVariableValueForDisplay(state, variableName, storedValue, localeKey) {
+    const config = getVariableConfiguration(state, variableName);
+    if (!config || config.type !== 'select') return storedValue;
+
+    const locale = state && state.core && state.core.selectedLocale;
+    if (localeKey && locale && String(localeKey) === String(locale)) {
+      const domLabel = readVariableSelectLabelFromDom(variableName);
+      if (domLabel) return domLabel;
+    }
+
+    const label = resolveSelectOptionLabel(config, storedValue);
+    return label != null ? label : storedValue;
+  }
+
+  function copyCampaignVariableFromStore(variableName, allLanguages, options) {
+    const name = String(variableName || '').trim();
+    if (!name) return { ok: false, error: 'Choose a variable to copy.' };
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    const core = state && state.core;
+    const campaign = core && core.campaign;
+    const locale = core && core.selectedLocale;
+    if (!campaign || !campaign.contents || typeof campaign.contents !== 'object') {
+      return { ok: false, error: 'The editor does not have an email loaded yet.' };
+    }
+    if (!variableDefinedInEditorState(state, name)) {
+      return { ok: false, error: 'This email doesn\'t have that variable.' };
+    }
+
+    const templateId = campaign.template != null ? String(campaign.template) : '';
+    if (!templateId) return { ok: false, error: 'This email does not have a template id.' };
+
+    const forCompare = !!(options && options.forCompare);
+    const byLocale = {};
+    let compareMeta = null;
+    const config = getVariableConfiguration(state, name);
+    if (forCompare) compareMeta = {};
+
+    function fillCopyLocale(locKey, content) {
+      const variables = content && content.variables;
+      let value = readVariableValueFromContent(state, variables, name);
+      if (forCompare) {
+        if (compareMeta) {
+          compareMeta[locKey] = {
+            equalsDefault: variableStoredValueEqualsDefault(state, variables, name),
+            isColor: !!(config && config.type === 'color'),
+          };
+        }
+        value = formatVariableValueForDisplay(state, name, value, locKey);
+      }
+      byLocale[locKey] = value;
+    }
+
+    if (allLanguages) {
+      Object.keys(campaign.contents).forEach(function (locKey) {
+        fillCopyLocale(locKey, campaign.contents[locKey]);
+      });
+    } else {
+      if (!locale || !campaign.contents[locale]) {
+        return { ok: false, error: 'The active language is not available yet.' };
+      }
+      fillCopyLocale(String(locale), campaign.contents[locale]);
+    }
+
+    const variableType = config && config.type != null ? String(config.type) : 'string';
+
+    return {
+      ok: true,
+      templateId: templateId,
+      variableName: name,
+      variableType: variableType,
+      scope: 'campaign',
+      byLocale: byLocale,
+      compareMeta: forCompare ? compareMeta : undefined,
+    };
+  }
+
+  function readCampaignVariableMeta(variableName) {
+    const name = String(variableName || '').trim();
+    if (!name) return { ok: false, error: 'Choose a variable.' };
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    if (!variableDefinedInEditorState(state, name)) {
+      return { ok: false, error: 'This email doesn\'t have that variable.', defined: false };
+    }
+    const config = getVariableConfiguration(state, name);
+    const variableType = config && config.type != null ? String(config.type) : 'string';
+    return { ok: true, variableName: name, variableType: variableType, defined: true };
+  }
+
+  function snapshotVariableAllLocales(state, variableName) {
+    const name = String(variableName || '').trim();
+    const campaign = state && state.core && state.core.campaign;
+    const byLocale = {};
+    if (!campaign || !campaign.contents || typeof campaign.contents !== 'object') return byLocale;
+    Object.keys(campaign.contents).forEach(function (locKey) {
+      const variables = campaign.contents[locKey] && campaign.contents[locKey].variables;
+      if (!variables || !Object.prototype.hasOwnProperty.call(variables, name)) {
+        byLocale[locKey] = { unset: true, value: '' };
+        return;
+      }
+      const raw = variables[name];
+      byLocale[locKey] = { unset: false, value: raw == null ? '' : String(raw) };
+    });
+    return byLocale;
+  }
+
+  function buildVariableUndoRecord(state, variableName, action) {
+    const campaign = state && state.core && state.core.campaign;
+    if (!campaign) return null;
+    const name = String(variableName || '').trim();
+    if (!name) return null;
+    const templateId = campaign.template != null ? String(campaign.template) : '';
+    const campaignId = campaign._id != null ? String(campaign._id) : '';
+    if (!templateId || !campaignId) return null;
+    return {
+      gemVariableUndo: 1,
+      campaignId: campaignId,
+      templateId: templateId,
+      variableName: name,
+      byLocale: snapshotVariableAllLocales(state, name),
+      action: action === 'apply-all' ? 'apply-all' : 'paste',
+      savedAt: Date.now(),
+    };
+  }
+
+  function restoreVariableEntryInLocale(variables, variableName, entry) {
+    const name = String(variableName || '').trim();
+    if (!name || !variables || typeof variables !== 'object') return;
+    const item = entry && typeof entry === 'object' ? entry : { unset: false, value: String(entry == null ? '' : entry) };
+    if (item.unset) {
+      if (Object.prototype.hasOwnProperty.call(variables, name)) delete variables[name];
+      return;
+    }
+    variables[name] = item.value == null ? '' : String(item.value);
+  }
+
+  function restoreVariableByLocaleMap(campaign, variableName, byLocale) {
+    const name = String(variableName || '').trim();
+    const map = byLocale && typeof byLocale === 'object' ? byLocale : {};
+    Object.keys(map).forEach(function (locKey) {
+      if (!campaign.contents || !campaign.contents[locKey]) return;
+      if (!campaign.contents[locKey].variables || typeof campaign.contents[locKey].variables !== 'object') {
+        campaign.contents[locKey].variables = {};
+      }
+      restoreVariableEntryInLocale(campaign.contents[locKey].variables, name, map[locKey]);
+    });
+  }
+
+  function inferVariableCopyMode(parsed) {
+    if (!parsed || typeof parsed !== 'object') return 'single';
+    if (parsed.copyMode === 'all' || parsed.copyMode === 'single') return parsed.copyMode;
+    const n = Object.keys(parsed.byLocale || {}).length;
+    return n > 1 ? 'all' : 'single';
+  }
+
+  function resolvePasteByLocaleMap(state, parsed) {
+    const byLocale = parsed && parsed.byLocale && typeof parsed.byLocale === 'object' ? parsed.byLocale : null;
+    if (!byLocale) return { ok: false, error: 'Copied variable data is incomplete.' };
+
+    if (inferVariableCopyMode(parsed) === 'all') {
+      return { ok: true, byLocale: byLocale };
+    }
+
+    const core = state && state.core;
+    const locale = core && core.selectedLocale;
+    const campaign = core && core.campaign;
+    if (!locale || !campaign || !campaign.contents || !campaign.contents[locale]) {
+      return { ok: false, error: 'The active language is not available yet.' };
+    }
+
+    const keys = Object.keys(byLocale);
+    if (!keys.length) return { ok: false, error: 'Copied variable data is incomplete.' };
+    const value = byLocale[keys[0]];
+    const targetKey = String(locale);
+    return {
+      ok: true,
+      byLocale: (function () {
+        const next = {};
+        next[targetKey] = value == null ? '' : String(value);
+        return next;
+      })(),
+    };
+  }
+
+  function applyVariableStringValuesToCampaign(state, variableName, byLocale) {
+    const name = String(variableName || '').trim();
+    const map = byLocale && typeof byLocale === 'object' ? byLocale : null;
+    if (!name || !map) return { ok: false, error: 'Copied variable data is incomplete.' };
+
+    const payload = payloadFromEditorState(state);
+    if (!payload || !payload.campaign) return { ok: false, error: 'The editor does not have an email loaded yet.' };
+
+    let campaign = null;
+    try {
+      campaign = JSON.parse(JSON.stringify(payload.campaign));
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Could not copy the current email.' };
+    }
+
+    let applied = 0;
+    Object.keys(map).forEach(function (locKey) {
+      if (!campaign.contents || !campaign.contents[locKey]) return;
+      if (!campaign.contents[locKey].variables || typeof campaign.contents[locKey].variables !== 'object') {
+        campaign.contents[locKey].variables = {};
+      }
+      const nextValue = map[locKey] == null ? '' : String(map[locKey]);
+      campaign.contents[locKey].variables[name] = nextValue;
+      applied += 1;
+    });
+
+    if (!applied) return { ok: false, error: 'This email doesn\'t have that variable.' };
+
+    const loaded = commitLoadedCampaign(campaign);
+    if (!loaded.ok) return loaded;
+
+    try {
+      const locale = state && state.core && state.core.selectedLocale;
+      notifyCampaignBlocksChanged(locale);
+    } catch (_) {}
+
+    return { ok: true, applied: applied, variableName: name };
+  }
+
+  function undoCampaignVariablePaste(bodyText) {
+    const body = String(bodyText || '').trim();
+    if (!body) return { ok: false, error: 'There is nothing to undo.' };
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch (_) {
+      return { ok: false, error: 'Undo data is not valid JSON.' };
+    }
+    if (!parsed || parsed.gemVariableUndo !== 1) {
+      return { ok: false, error: 'There is nothing to undo.' };
+    }
+
+    const variableName = String(parsed.variableName || '').trim();
+    const byLocale = parsed.byLocale && typeof parsed.byLocale === 'object' ? parsed.byLocale : null;
+    if (!variableName || !byLocale) {
+      return { ok: false, error: 'Undo data is incomplete.' };
+    }
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    if (!variableDefinedInEditorState(state, variableName)) {
+      return { ok: false, error: 'This email doesn\'t have that variable.' };
+    }
+
+    const liveTemplateId = state && state.core && state.core.campaign && state.core.campaign.template != null
+      ? String(state.core.campaign.template)
+      : '';
+    const sourceTemplateId = parsed.templateId != null ? String(parsed.templateId) : '';
+    if (!sourceTemplateId || !liveTemplateId || sourceTemplateId !== liveTemplateId) {
+      return { ok: false, error: 'This undo belongs to a different email template.' };
+    }
+
+    const liveCampaignId =
+      state && state.core && state.core.campaign && state.core.campaign._id != null
+        ? String(state.core.campaign._id)
+        : '';
+    const sourceCampaignId = parsed.campaignId != null ? String(parsed.campaignId) : '';
+    if (!sourceCampaignId || !liveCampaignId || sourceCampaignId !== liveCampaignId) {
+      return { ok: false, error: 'This undo belongs to a different campaign.' };
+    }
+
+    const payload = payloadFromEditorState(state);
+    if (!payload || !payload.campaign) return { ok: false, error: 'The editor does not have an email loaded yet.' };
+
+    let campaign = null;
+    try {
+      campaign = JSON.parse(JSON.stringify(payload.campaign));
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Could not copy the current email.' };
+    }
+
+    restoreVariableByLocaleMap(campaign, variableName, byLocale);
+
+    const loaded = commitLoadedCampaign(campaign);
+    if (!loaded.ok) return loaded;
+
+    try {
+      const locale = state && state.core && state.core.selectedLocale;
+      notifyCampaignBlocksChanged(locale);
+    } catch (_) {}
+
+    return { ok: true, variableName: variableName };
+  }
+
+  function pasteCampaignVariablePayload(bodyText) {
+    const body = String(bodyText || '').trim();
+    if (!body) return { ok: false, error: 'Copy a variable value first.' };
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch (_) {
+      return { ok: false, error: 'Copied variable data is not valid JSON.' };
+    }
+    if (!parsed || parsed.gemVariableCopy !== 1 || parsed.scope !== 'campaign') {
+      return { ok: false, error: 'Copy a variable from Style Settings first.' };
+    }
+
+    const variableName = String(parsed.variableName || '').trim();
+    if (!variableName || !parsed.byLocale) {
+      return { ok: false, error: 'Copied variable data is incomplete.' };
+    }
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    if (!variableDefinedInEditorState(state, variableName)) {
+      return { ok: false, error: 'This email doesn\'t have that variable.' };
+    }
+
+    const liveTemplateId = state && state.core && state.core.campaign && state.core.campaign.template != null
+      ? String(state.core.campaign.template)
+      : '';
+    const sourceTemplateId = parsed.templateId != null ? String(parsed.templateId) : '';
+    if (!sourceTemplateId || !liveTemplateId || sourceTemplateId !== liveTemplateId) {
+      return { ok: false, error: 'This variable was copied from an email with a different template.' };
+    }
+
+    const resolved = resolvePasteByLocaleMap(state, parsed);
+    if (!resolved.ok) return resolved;
+    const byLocale = resolved.byLocale;
+
+    const undoRecord = buildVariableUndoRecord(state, variableName, 'paste');
+    const applied = applyVariableStringValuesToCampaign(state, variableName, byLocale);
+    if (!applied.ok) return applied;
+
+    return {
+      ok: true,
+      applied: applied.applied,
+      variableName: variableName,
+      undoRecord: undoRecord,
+    };
+  }
+
+  function duplicateCampaignVariableToAllLanguages(variableName) {
+    const single = copyCampaignVariableFromStore(variableName, false);
+    if (!single.ok) return single;
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    const campaign = state && state.core && state.core.campaign;
+    if (!campaign || !campaign.contents || typeof campaign.contents !== 'object') {
+      return { ok: false, error: 'The editor does not have an email loaded yet.' };
+    }
+
+    const currentKeys = Object.keys(single.byLocale || {});
+    if (!currentKeys.length) {
+      return { ok: false, error: 'The active language is not available yet.' };
+    }
+    const value = single.byLocale[currentKeys[0]];
+
+    const byLocale = {};
+    Object.keys(campaign.contents).forEach(function (locKey) {
+      byLocale[locKey] = value;
+    });
+
+    const undoRecord = buildVariableUndoRecord(state, single.variableName, 'apply-all');
+    const applied = applyVariableStringValuesToCampaign(state, single.variableName, byLocale);
+    if (!applied.ok) return applied;
+
+    return {
+      ok: true,
+      applied: applied.applied,
+      variableName: single.variableName,
+      undoRecord: undoRecord,
+    };
   }
 
   function undoDraftFillLoad() {
@@ -687,6 +1331,12 @@
     if (!restored.ok) return Object.assign({ canUndo: true }, restored);
 
     clearDraftFillUndo();
+    try {
+      const editor = editorApi();
+      const state = editor && readStoreState(editor.store);
+      const locale = state && state.core && state.core.selectedLocale;
+      notifyCampaignBlocksChanged(locale);
+    } catch (_) {}
     return { ok: true, canUndo: false };
   }
 
@@ -773,6 +1423,91 @@
     } catch (_) {}
   });
 
+  window.addEventListener('message', function onCampaignVariableCopyRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== VARIABLE_COPY_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = copyCampaignVariableFromStore(data.variableName, !!data.allLanguages, {
+        forCompare: !!data.forCompare,
+      });
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not copy the variable.' };
+    }
+    try {
+      window.postMessage(Object.assign({ source: VARIABLE_COPY_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not copy the variable.' }), '*');
+    } catch (_) {}
+  });
+
+  window.addEventListener('message', function onCampaignVariableDuplicateRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== VARIABLE_DUPLICATE_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = duplicateCampaignVariableToAllLanguages(data.variableName);
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not duplicate the variable.' };
+    }
+    try {
+      window.postMessage(Object.assign({ source: VARIABLE_DUPLICATE_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not duplicate the variable.' }), '*');
+    } catch (_) {}
+  });
+
+  window.addEventListener('message', function onCampaignVariableMetaRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== VARIABLE_META_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = readCampaignVariableMeta(data.variableName);
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not read the variable.' };
+    }
+    try {
+      window.postMessage(
+        Object.assign({ source: VARIABLE_META_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not read the variable.' }),
+        '*'
+      );
+    } catch (_) {}
+  });
+
+  window.addEventListener('message', function onCampaignVariablePasteRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== VARIABLE_PASTE_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = pasteCampaignVariablePayload(data.body);
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not paste the variable.' };
+    }
+    try {
+      window.postMessage(Object.assign({ source: VARIABLE_PASTE_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not paste the variable.' }), '*');
+    } catch (_) {}
+  });
+
+  window.addEventListener('message', function onCampaignVariableUndoRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== VARIABLE_UNDO_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = undoCampaignVariablePaste(data.body);
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not undo the variable change.' };
+    }
+    try {
+      window.postMessage(Object.assign({ source: VARIABLE_UNDO_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not undo the variable change.' }), '*');
+    } catch (_) {}
+  });
+
   window.addEventListener('message', function onBlockPasteRequest(event) {
     if (event.source !== window) return;
     const data = event.data;
@@ -793,6 +1528,28 @@
     }
     try {
       window.postMessage(Object.assign({ source: BLOCK_PASTE_RESPONSE, requestId: requestId }, result || { ok: false, canUndo: !!draftFillUndoBody, error: 'Could not add the blocks.' }), '*');
+    } catch (_) {}
+  });
+
+  window.addEventListener('message', function onLiveBlocksRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== LIVE_BLOCKS_REQUEST || !data.requestId) return;
+    const requestId = String(data.requestId);
+    let result;
+    try {
+      result = readLiveSlimBlocks(data.locale);
+    } catch (err) {
+      result = {
+        ok: false,
+        error: err && err.message ? err.message : 'Could not read blocks from the editor.',
+      };
+    }
+    try {
+      window.postMessage(Object.assign({
+        source: LIVE_BLOCKS_RESPONSE,
+        requestId: requestId,
+      }, result || { ok: false, error: 'Could not read blocks from the editor.' }), '*');
     } catch (_) {}
   });
 

@@ -24,6 +24,8 @@ function initializeKeyboardShortcuts() {
   const DESKTOP_PREVIEW_IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe-desktop';
   const IFRAME_OVERLAY_PEEK_CLASS = 'gem-iframe-overlay-peek';
   const IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS = 'gem-iframe-overlay-peek-simulate-hide';
+  const IFRAME_OVERLAY_PEEK_EXPANDED_TOKEN_CLASS = 'gem-iframe-overlay-peek-token-expanded';
+  const IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR = 'data-gem-peek-token-label';
   const IFRAME_OVERLAY_PEEK_STYLE_ID = 'gem-iframe-overlay-peek-styles';
   const IFRAME_OVERLAY_PEEK_DELAY_MS = 180;
   const IFRAME_OVERLAY_PEEK_CSS = `
@@ -77,6 +79,13 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-blocks-container] > [e-block]:has([data-gem-block-targeting-visibility="hide"]) {
   display: none !important;
 }
+html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token].${IFRAME_OVERLAY_PEEK_EXPANDED_TOKEN_CLASS} {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+  line-height: 1.35;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
   `.trim();
 
   let gemModalPeekActive = false;
@@ -84,7 +93,63 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
   let iframeOverlayPeekTimer = null;
   let optionPeekKeyDown = false;
   let optionPeekShiftHeld = false;
+  let optionPeekControlHeld = false;
   let lastOptionPeekKeyEventKey = '';
+
+  function isControlPeekKey(event) {
+    return (
+      event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight'
+    );
+  }
+
+  function scriptFromPreviewTokenSpan(span) {
+    if (!span) return '';
+    if (typeof window.gemGetScriptFromBodyTokenSpan === 'function') {
+      return String(window.gemGetScriptFromBodyTokenSpan(span) || '').trim();
+    }
+    const contentRaw = span.getAttribute('token-content') || '';
+    const decode =
+      typeof window.gemDecodeTokenContentAttribute === 'function'
+        ? window.gemDecodeTokenContentAttribute
+        : null;
+    const parsed = decode ? decode(contentRaw) : null;
+    if (parsed && parsed.script != null) return String(parsed.script).trim();
+    return '';
+  }
+
+  function collapseIframePeekTokensInDoc(doc) {
+    if (!doc || !doc.querySelectorAll) return;
+    doc.querySelectorAll(`span[e-token][${IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR}]`).forEach((span) => {
+      const saved = span.getAttribute(IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR);
+      if (saved != null) span.textContent = saved;
+      span.removeAttribute(IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR);
+      span.classList.remove(IFRAME_OVERLAY_PEEK_EXPANDED_TOKEN_CLASS);
+    });
+  }
+
+  function expandIframePeekTokensInDoc(doc) {
+    if (!doc || !doc.querySelectorAll) return;
+    doc.querySelectorAll('span[e-token]').forEach((span) => {
+      if (span.hasAttribute(IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR)) return;
+      const script = scriptFromPreviewTokenSpan(span);
+      if (!script) return;
+      span.setAttribute(IFRAME_OVERLAY_PEEK_TOKEN_LABEL_ATTR, span.textContent || '');
+      span.textContent = script;
+      span.classList.add(IFRAME_OVERLAY_PEEK_EXPANDED_TOKEN_CLASS);
+    });
+  }
+
+  function applyIframeOverlayPeekTokenExpandToDoc(doc) {
+    if (!doc) return;
+    const expand = iframeOverlayPeekActive && optionPeekControlHeld;
+    if (expand) expandIframePeekTokensInDoc(doc);
+    else collapseIframePeekTokensInDoc(doc);
+  }
+
+  function syncIframeOverlayPeekTokenExpand() {
+    const doc = getDesktopPreviewIframeDoc();
+    if (doc) applyIframeOverlayPeekTokenExpandToDoc(doc);
+  }
 
   function gemGetOpenCompareModal() {
     try {
@@ -176,8 +241,10 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
     doc.documentElement.classList.toggle(IFRAME_OVERLAY_PEEK_CLASS, active);
     if (!active) {
       doc.documentElement.classList.remove(IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS);
+      collapseIframePeekTokensInDoc(doc);
     } else {
       applyIframeOverlayPeekSimulateHideToDoc(doc);
+      applyIframeOverlayPeekTokenExpandToDoc(doc);
     }
   }
 
@@ -280,6 +347,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
   function endIframeOverlayPeekFromOptionRelease() {
     clearIframeOverlayPeekTimer();
     optionPeekShiftHeld = false;
+    optionPeekControlHeld = false;
     if (iframeOverlayPeekActive) gemSetIframeOverlayPeek(false);
   }
 
@@ -297,9 +365,32 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
     syncIframeOverlayPeekSimulateHide();
   }
 
+  function handleOptionPeekControlModifierKeyDown(event) {
+    if (!isControlPeekKey(event) || event.repeat) return;
+    if (!iframeOverlayPeekActive) return;
+    optionPeekControlHeld = true;
+    syncIframeOverlayPeekTokenExpand();
+  }
+
+  function handleOptionPeekControlModifierKeyUp(event) {
+    if (!isControlPeekKey(event)) return;
+    optionPeekControlHeld = false;
+    syncIframeOverlayPeekTokenExpand();
+  }
+
   function handleOptionPeekKeyDown(event) {
     // Hold Alt/Option to peek — avoids typing Space into focused inputs.
     if (!isAltPeekKey(event) || event.metaKey || event.ctrlKey) return;
+
+    if (
+      typeof window.gemConsumeOptionDoubleTapForCampaignDetails === 'function' &&
+      window.gemConsumeOptionDoubleTapForCampaignDetails(event)
+    ) {
+      optionPeekKeyDown = false;
+      clearIframeOverlayPeekTimer();
+      endIframeOverlayPeekFromOptionRelease();
+      return;
+    }
 
     gemClearModalPeekIfStale();
 
@@ -317,6 +408,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
       noteOptionPeekKeyDown(event);
       optionPeekShiftHeld = !!event.shiftKey;
+      optionPeekControlHeld = !!event.ctrlKey;
       gemSetModalPeek(true);
       event.preventDefault();
       event.stopPropagation();
@@ -333,6 +425,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
     noteOptionPeekKeyDown(event);
     optionPeekShiftHeld = !!event.shiftKey;
+    optionPeekControlHeld = !!event.ctrlKey;
     scheduleIframeOverlayPeek();
   }
 
@@ -342,6 +435,7 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
     optionPeekKeyDown = false;
     optionPeekShiftHeld = false;
+    optionPeekControlHeld = false;
 
     clearIframeOverlayPeekTimer();
     const hadModalPeek = gemModalPeekActive;
@@ -845,6 +939,148 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
     return selectLanguageOption(state, nextIndex);
   }
 
+  function getLanguageOptionValue(option) {
+    if (!option) return '';
+    return String(option.getAttribute('value') || option.id || '').trim();
+  }
+
+  function readCurrentLanguageValue() {
+    const state = getLanguageSelectorState();
+    if (state.currentValue) return String(state.currentValue).trim();
+    try {
+      const hidden = state.selector && state.selector.querySelector('input[type="hidden"]');
+      if (hidden && hidden.value) return String(hidden.value).trim();
+    } catch (_) {}
+    return '';
+  }
+
+  const LANG_CYCLE_POLL_MS = 75;
+  const LANG_CYCLE_MAX_ATTEMPTS = 40;
+
+  function cycleLanguageSelectorAsync(direction) {
+    return new Promise((resolve) => {
+      const state = getLanguageSelectorState();
+      if (!state.selector || !state.options || state.options.length < 2) {
+        resolve({ ok: false, changed: false, languageValue: '' });
+        return;
+      }
+
+      const beforeValue = readCurrentLanguageValue();
+      const fromIndex = state.currentIndex >= 0 ? state.currentIndex : 0;
+      const nextIndex = (fromIndex + direction + state.options.length) % state.options.length;
+      const targetOption = state.options[nextIndex];
+      const targetValue = getLanguageOptionValue(targetOption);
+      if (!targetValue) {
+        resolve({ ok: false, changed: false, languageValue: '' });
+        return;
+      }
+
+      if (targetValue === beforeValue) {
+        resolve({ ok: true, changed: false, languageValue: beforeValue });
+        return;
+      }
+
+      const started = selectLanguageOption(state, nextIndex);
+      if (!started) {
+        resolve({ ok: false, changed: false, languageValue: beforeValue });
+        return;
+      }
+
+      let attempts = 0;
+      const interval = setInterval(() => {
+        attempts += 1;
+        const now = readCurrentLanguageValue();
+        if (now === targetValue) {
+          clearInterval(interval);
+          resolve({
+            ok: true,
+            changed: now !== beforeValue,
+            languageValue: now,
+          });
+          return;
+        }
+        if (attempts >= LANG_CYCLE_MAX_ATTEMPTS) {
+          clearInterval(interval);
+          const finalValue = readCurrentLanguageValue();
+          const changed = !!finalValue && finalValue !== beforeValue;
+          resolve({
+            ok: changed,
+            changed,
+            languageValue: changed ? finalValue : beforeValue,
+          });
+        }
+      }, LANG_CYCLE_POLL_MS);
+    });
+  }
+
+  function broadcastCampaignEditorLanguage(languageValue) {
+    const value = String(languageValue || '').trim();
+    if (!value) return;
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+      chrome.runtime.sendMessage({
+        action: 'gemBroadcastCampaignEditorLanguage',
+        languageValue: value,
+      });
+    } catch (_) {}
+  }
+
+  async function handleSuperLanguageCycle(direction) {
+    const result = await cycleLanguageSelectorAsync(direction);
+    if (!result.ok || !result.changed || !result.languageValue) return;
+    broadcastCampaignEditorLanguage(result.languageValue);
+  }
+
+  function gemSyncCurrentLanguageToAllCampaignTabs() {
+    const value = readCurrentLanguageValue();
+    if (!value) return;
+    if (typeof window.gemGetCampaignLanguages === 'function') {
+      const languages = window.gemGetCampaignLanguages();
+      if (!Array.isArray(languages) || !languages.some((entry) => entry && entry.value === value)) {
+        return;
+      }
+    }
+    broadcastCampaignEditorLanguage(value);
+  }
+
+  function handleApplyCampaignEditorLanguageMessage(message, sendResponse) {
+    const value = String(message && message.languageValue || '').trim();
+    if (!value) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    if (typeof window.gemGetCampaignLanguages !== 'function' || typeof window.gemSelectLanguageByValue !== 'function') {
+      sendResponse({ ok: false });
+      return false;
+    }
+    const languages = window.gemGetCampaignLanguages();
+    if (!Array.isArray(languages) || !languages.some((entry) => entry && entry.value === value)) {
+      sendResponse({ ok: false, skipped: true });
+      return false;
+    }
+    if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+      window.gemSetProgrammaticLanguageSwitch(true);
+    }
+    void window.gemSelectLanguageByValue(value).then((ok) => {
+      if (typeof window.gemSetProgrammaticLanguageSwitch === 'function') {
+        window.gemSetProgrammaticLanguageSwitch(false);
+      }
+      sendResponse({ ok: !!ok });
+    });
+    return true;
+  }
+
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (!message || message.action !== 'gemApplyCampaignEditorLanguage') return undefined;
+        return handleApplyCampaignEditorLanguageMessage(message, sendResponse);
+      });
+    }
+  } catch (_) {}
+
+  window.gemSyncCurrentLanguageToAllCampaignTabs = gemSyncCurrentLanguageToAllCampaignTabs;
+
   // Function to monitor iframes and inject keyboard shortcuts
   function monitorIframesForKeyboardShortcuts() {
     console.log("[Gem] Monitoring iframes for keyboard shortcuts...");
@@ -963,17 +1199,34 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
       !event.altKey &&
       String(event.key || '').toLowerCase() === 'm';
 
+    const isLangCommaKey =
+      event.code === 'Comma' || event.key === ',' || event.key === '<';
+    const isLangPeriodKey =
+      event.code === 'Period' || event.key === '.' || event.key === '>';
+
     const isLangPrevShortcut =
       (event.metaKey || event.ctrlKey) &&
       event.shiftKey &&
       !event.altKey &&
-      (event.code === 'Comma' || event.key === ',' || event.key === '<');
+      isLangCommaKey;
 
     const isLangNextShortcut =
       (event.metaKey || event.ctrlKey) &&
       event.shiftKey &&
       !event.altKey &&
-      (event.code === 'Period' || event.key === '.' || event.key === '>');
+      isLangPeriodKey;
+
+    const isLangSuperPrevShortcut =
+      (event.metaKey || event.ctrlKey) &&
+      event.shiftKey &&
+      event.altKey &&
+      isLangCommaKey;
+
+    const isLangSuperNextShortcut =
+      (event.metaKey || event.ctrlKey) &&
+      event.shiftKey &&
+      event.altKey &&
+      isLangPeriodKey;
 
     const isDesktopMobileToggleShortcut =
       (event.metaKey || event.ctrlKey) &&
@@ -996,7 +1249,14 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
     // In the Media DB iframe we only wire save, OK (Enter), and Desktop/Mobile (⌘D). Other Gem shortcuts stay inert.
     if (fromGemMediaDbIframe) {
-      if (isFocusLayoutShortcut || isMobilePreviewShortcut || isLangPrevShortcut || isLangNextShortcut) {
+      if (
+        isFocusLayoutShortcut ||
+        isMobilePreviewShortcut ||
+        isLangPrevShortcut ||
+        isLangNextShortcut ||
+        isLangSuperPrevShortcut ||
+        isLangSuperNextShortcut
+      ) {
         return;
       }
     }
@@ -1125,6 +1385,21 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
       }
 
       return false;
+    } else if (isLangSuperPrevShortcut || isLangSuperNextShortcut) {
+      if (document.getElementById('gem-compare-modal')) {
+        return;
+      }
+
+      const superState = getLanguageSelectorState();
+      if (!superState.selector || superState.options.length < 2) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      void handleSuperLanguageCycle(isLangSuperNextShortcut ? 1 : -1);
+      return false;
     } else if (isLangPrevShortcut || isLangNextShortcut) {
       if (document.getElementById('gem-compare-modal')) {
         return;
@@ -1167,10 +1442,12 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
     handleOptionPeekKeyDown(event);
     handleOptionPeekShiftModifierKeyDown(event);
+    handleOptionPeekControlModifierKeyDown(event);
   }
 
   function handleKeyUp(event) {
     handleOptionPeekShiftModifierKeyUp(event);
+    handleOptionPeekControlModifierKeyUp(event);
     handleOptionPeekKeyUp(event);
   }
 
@@ -1190,6 +1467,9 @@ html.${IFRAME_OVERLAY_PEEK_CLASS}.${IFRAME_OVERLAY_PEEK_SIMULATE_HIDE_CLASS} [e-
 
   window.gemSetModalPeek = gemSetModalPeek;
   window.gemSetIframeOverlayPeek = gemSetIframeOverlayPeek;
+  window.gemIsIframeOverlayPeekActive = function gemIsIframeOverlayPeekActive() {
+    return iframeOverlayPeekActive;
+  };
 
   if (typeof window.gemDomWatchSubscribe === 'function') {
     window.gemDomWatchSubscribe(() => {

@@ -126,6 +126,9 @@ function insertCommandsItem(host) {
 function insertItems(host) {
   insertSettingsItem(host);
   insertCommandsItem(host);
+  if (typeof window.gemInjectCheckNavItem === "function") {
+    window.gemInjectCheckNavItem(host);
+  }
   wireSettingsItem(host);
   wireCommandsItem(host);
 }

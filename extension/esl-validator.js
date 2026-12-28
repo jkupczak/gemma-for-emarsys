@@ -1011,6 +1011,11 @@ console.log('[Gem] esl-validator.js loaded');
     });
   }
 
+  const VARIABLE_MOUNTS_PER_FRAME = 20;
+  /** @type {HTMLInputElement[]} */
+  let variableMountQueue = [];
+  let variableMountDrainScheduled = false;
+
   function mountVariableInput(input) {
     if (!input || input.nodeType !== Node.ELEMENT_NODE) return;
     if (!input.matches || !input.matches('input[type="text"].variable-value')) return;
@@ -1036,27 +1041,111 @@ console.log('[Gem] esl-validator.js loaded');
     });
   }
 
-  function scanCampaignVariables(node) {
-    if (!node) return;
+  function queueMountVariableInput(input) {
+    if (!input) return;
+    variableMountQueue.push(input);
+    scheduleVariableMountDrain();
+  }
 
-    if (node.nodeType === Node.ELEMENT_NODE && node.matches?.('input[type="text"].variable-value')) {
-      mountVariableInput(node);
+  function scheduleVariableMountDrain() {
+    if (variableMountDrainScheduled) return;
+    variableMountDrainScheduled = true;
+    requestAnimationFrame(drainVariableMountQueue);
+  }
+
+  function drainVariableMountQueue() {
+    const batch = variableMountQueue.splice(0, VARIABLE_MOUNTS_PER_FRAME);
+    batch.forEach(mountVariableInput);
+    if (variableMountQueue.length) {
+      requestAnimationFrame(drainVariableMountQueue);
+      return;
+    }
+    variableMountDrainScheduled = false;
+  }
+
+  let variableRowVisibleSubscribed = false;
+
+  function variablesEditorApi() {
+    return window.gemCampaignVariablesEditor || null;
+  }
+
+  function variablePanelWorkActive() {
+    const api = variablesEditorApi();
+    return api ? api.isCampaignStyleSettingsPanelVisible() : true;
+  }
+
+  function mountVariableInputsInRow(row) {
+    if (!variablePanelWorkActive() || !row || !row.querySelectorAll) return;
+    const api = variablesEditorApi();
+    if (api && !api.isVariablesEditorRow(row)) return;
+    row.querySelectorAll('input[type="text"].variable-value').forEach((input) => {
+      if (input.closest('vce-variables-editor')) queueMountVariableInput(input);
+    });
+  }
+
+  function ensureVariableRowVisibleSubscription() {
+    const api = variablesEditorApi();
+    if (!api || variableRowVisibleSubscribed) return;
+    variableRowVisibleSubscribed = true;
+    api.subscribeVisibleVariableRows((row) => {
+      mountVariableInputsInRow(row);
+    });
+  }
+
+  function collectVariableInputsFromRoot(root) {
+    const api = variablesEditorApi();
+    if (api) {
+      if (!variablePanelWorkActive()) return;
+      api.refreshVisibleRowScan();
+      return;
+    }
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('input[type="text"].variable-value').forEach((input) => {
+      if (input.closest('vce-variables-editor')) queueMountVariableInput(input);
+    });
+  }
+
+  function scanCampaignVariables(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
+
+    const api = variablesEditorApi();
+    if (api) {
+      if (!variablePanelWorkActive()) return;
+      if (node.matches?.(api.ROW_SELECTOR) && api.isVariablesEditorRow(node)) {
+        mountVariableInputsInRow(node);
+        return;
+      }
+      if (
+        node.matches?.('cb-campaign-variables, vce-variables-editor') ||
+        (node.querySelector && node.querySelector(api.PANEL_SELECTOR))
+      ) {
+        api.refreshVisibleRowScan();
+      }
       return;
     }
 
-    if (typeof node.querySelector !== 'function') return;
+    if (node.matches?.('input[type="text"].variable-value') && node.closest?.('vce-variables-editor')) {
+      queueMountVariableInput(node);
+      return;
+    }
 
-    const panel = node.nodeType === Node.ELEMENT_NODE && node.matches?.('cb-campaign-variables')
-      ? node
-      : node.querySelector('cb-campaign-variables');
-    const editor = panel
-      ? panel.querySelector('vce-variables-editor')
-      : (node.nodeType === Node.ELEMENT_NODE && node.matches?.('vce-variables-editor')
-        ? node
-        : node.querySelector('vce-variables-editor'));
-    if (!editor) return;
+    if (node.matches?.('cb-campaign-variables')) {
+      collectVariableInputsFromRoot(node.shadowRoot || node);
+      return;
+    }
 
-    editor.querySelectorAll('input[type="text"].variable-value').forEach(mountVariableInput);
+    if (node.matches?.('vce-variables-editor')) {
+      collectVariableInputsFromRoot(node);
+      return;
+    }
+
+    if (typeof node.querySelectorAll !== 'function') return;
+
+    collectVariableInputsFromRoot(node);
+
+    node.querySelectorAll('cb-campaign-variables').forEach((panel) => {
+      collectVariableInputsFromRoot(panel.shadowRoot || panel);
+    });
   }
 
   function scanForLinkEditor(node, source) {
@@ -1180,6 +1269,7 @@ console.log('[Gem] esl-validator.js loaded');
     });
     if (!onCampaignPage) return;
 
+    ensureVariableRowVisibleSubscription();
     scanDocument();
 
     const onMutations = (mutations) => {
