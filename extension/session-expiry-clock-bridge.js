@@ -42,37 +42,6 @@
     publishClockBody(bodyText);
   }
 
-  function patchFetch() {
-    if (window.__gemSessionExpiryClockFetchPatched) return;
-    window.__gemSessionExpiryClockFetchPatched = true;
-    const nativeFetch = window.fetch;
-    if (typeof nativeFetch !== 'function') return;
-
-    window.fetch = function gemSessionExpiryFetch(input, init) {
-      const url =
-        typeof input === 'string'
-          ? input
-          : input && typeof input.url === 'string'
-            ? input.url
-            : '';
-      const method = String(
-        (init && init.method) || (input && input.method) || 'GET'
-      ).toUpperCase();
-      const watch = method === 'POST' && isClockRefreshUrl(url);
-
-      return nativeFetch.apply(this, arguments).then(function (response) {
-        if (watch && response && response.ok) {
-          response
-            .clone()
-            .text()
-            .then(handleSuccessfulClockResponse)
-            .catch(function () {});
-        }
-        return response;
-      });
-    };
-  }
-
   function patchXHR() {
     if (window.__gemSessionExpiryClockXhrPatched) return;
     window.__gemSessionExpiryClockXhrPatched = true;
@@ -134,24 +103,22 @@
     if (!sessionId) return;
 
     const body = 'session_id=' + encodeURIComponent(sessionId);
-    fetch('ax_clock_refresh.php', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: body,
-    })
-      .then(function (res) {
-        if (!res.ok) return null;
-        return res.text();
-      })
-      .then(function (text) {
-        if (text == null) return;
-        handleSuccessfulClockResponse(text);
-      })
-      .catch(function () {});
+    const XHR = window.XMLHttpRequest;
+    if (!XHR) return;
+
+    const xhr = new XHR();
+    xhr.open('POST', 'ax_clock_refresh.php', true);
+    try {
+      xhr.withCredentials = true;
+    } catch (_) {}
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    xhr.addEventListener('load', function () {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        handleSuccessfulClockResponse(xhr.responseText);
+      }
+    });
+    xhr.send(body);
   }
 
   function scheduleVisibilityProbe() {
@@ -162,7 +129,6 @@
     });
   }
 
-  patchFetch();
   patchXHR();
   scheduleVisibilityProbe();
 

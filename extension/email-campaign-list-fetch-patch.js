@@ -1,6 +1,13 @@
 // email-campaign-list-fetch-patch.js — MAIN world: merge Gemma category filter into list API fetches.
 (function initGemEmailCampaignListFetchPatch() {
   if (window.__gemEmailCampaignListFetchPatchInstalled) return;
+
+  const onCampaignList =
+    typeof window.gemIsEmailCampaignListRoute === 'function'
+      ? window.gemIsEmailCampaignListRoute()
+      : /emailcampaignlist/i.test(String(window.location.href || ''));
+  if (!onCampaignList) return;
+
   window.__gemEmailCampaignListFetchPatchInstalled = true;
 
   const cat = window.gemCampaignCategoryCatalog;
