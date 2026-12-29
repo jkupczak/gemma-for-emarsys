@@ -1178,6 +1178,13 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token].${IFRAME_OVERLAY_PEEK_EXPANDED_T
 
   // Keyboard event handler
   function handleKeyDown(event) {
+    if (
+      typeof window.gemInlineImageAltShouldBlockShortcut === 'function' &&
+      window.gemInlineImageAltShouldBlockShortcut(event)
+    ) {
+      return;
+    }
+
     if (iframeOverlayPeekActive && !event.altKey && !isAltPeekKey(event)) {
       optionPeekKeyDown = false;
       endIframeOverlayPeekFromOptionRelease();
@@ -1304,8 +1311,15 @@ html.${IFRAME_OVERLAY_PEEK_CLASS} span[e-token].${IFRAME_OVERLAY_PEEK_EXPANDED_T
       event.stopPropagation();
       event.stopImmediatePropagation();
 
-      // Trigger save
-      triggerSave();
+      // Trigger save. ALT text still being typed has to reach the editor first,
+      // and Emarsys needs a moment after that to enable the Save button.
+      const pendingAlt =
+        typeof window.gemCommitInlineImageAlt === 'function' ? window.gemCommitInlineImageAlt() : null;
+      if (pendingAlt) {
+        pendingAlt.then(() => setTimeout(triggerSave, 60));
+      } else {
+        triggerSave();
+      }
 
       // Return false to ensure no further processing
       return false;

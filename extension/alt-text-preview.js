@@ -17,6 +17,8 @@ console.log("[Gem] alt-text-preview.js loaded");
   let hoverIframe = null;
   let hoveredImgId = null;
   let buttonEl = null;
+  /** blockId:e-editable key for the image Gem inline ALT editor is editing (hide only that overlay). */
+  let suppressedInlineImageKey = null;
 
   // ── Settings ─────────────────────────────────────────
 
@@ -278,6 +280,41 @@ console.log("[Gem] alt-text-preview.js loaded");
     return img._gemAltId;
   }
 
+  function resolveBlockIdForAltPreview(img) {
+    if (!img) return "";
+    const utils = window.gemFindReplaceDom;
+    try {
+      if (utils && typeof utils.resolveLiveEditableBlockId === "function") {
+        const id = utils.resolveLiveEditableBlockId(img);
+        if (id) return String(id);
+      }
+    } catch (_) {}
+    try {
+      const own = img.getAttribute("e-block-id");
+      if (own) return String(own);
+      const block = img.closest && img.closest("[e-block-id]");
+      return block ? String(block.getAttribute("e-block-id") || "") : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function getInlineEditorImageKey(img) {
+    if (!img) return "";
+    const e = img.getAttribute("e-editable") || "";
+    const blockId = resolveBlockIdForAltPreview(img);
+    return blockId + ":" + e;
+  }
+
+  function scheduleAltPreviewRefresh() {
+    if (!window.gemPreviewOverlayScheduler) return;
+    if (typeof window.gemPreviewOverlayScheduler.scheduleContentRefresh === "function") {
+      window.gemPreviewOverlayScheduler.scheduleContentRefresh({ full: true });
+      return;
+    }
+    window.gemPreviewOverlayScheduler.notifyActiveStateChanged();
+  }
+
   // ── Render overlays on images ─────────────────────────
 
   function renderOverlays(iframe) {
@@ -304,6 +341,13 @@ console.log("[Gem] alt-text-preview.js loaded");
     const images = doc.querySelectorAll("img");
 
     images.forEach((img) => {
+      if (
+        suppressedInlineImageKey &&
+        getInlineEditorImageKey(img) === suppressedInlineImageKey
+      ) {
+        return;
+      }
+
       const alt = (img.getAttribute("alt") || "").trim();
       const rect = img.getBoundingClientRect();
 
@@ -384,5 +428,30 @@ console.log("[Gem] alt-text-preview.js loaded");
 
   window.gemIsAltTextPreviewActive = function gemIsAltTextPreviewActive() {
     return !!(settingEnabled && isActive);
+  };
+
+  window.gemSuppressAltTextPreviewForInlineImage = function gemSuppressAltTextPreviewForInlineImage(img) {
+    const key = img ? getInlineEditorImageKey(img) : "";
+    const next = key || null;
+    if (suppressedInlineImageKey === next) {
+      if (next && settingEnabled && isActive) scheduleAltPreviewRefresh();
+      return;
+    }
+    suppressedInlineImageKey = next;
+    if (settingEnabled && isActive) scheduleAltPreviewRefresh();
+  };
+
+  window.gemClearAltTextPreviewInlineImageSuppress = function gemClearAltTextPreviewInlineImageSuppress() {
+    if (!suppressedInlineImageKey) return;
+    suppressedInlineImageKey = null;
+    if (settingEnabled && isActive) scheduleAltPreviewRefresh();
+  };
+
+  /** @deprecated Global suspend removed; pass an image to gemSuppressAltTextPreviewForInlineImage. */
+  window.gemSuspendAltTextPreviewForInlineEditor = function gemSuspendAltTextPreviewForInlineEditor() {};
+
+  /** @deprecated Use gemClearAltTextPreviewInlineImageSuppress() */
+  window.gemResumeAltTextPreviewAfterInlineEditor = function gemResumeAltTextPreviewAfterInlineEditor() {
+    window.gemClearAltTextPreviewInlineImageSuppress();
   };
 })();

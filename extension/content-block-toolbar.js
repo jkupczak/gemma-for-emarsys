@@ -649,17 +649,21 @@ function ensureBlockCopyMenuStyles() {
   document.documentElement.appendChild(style);
 }
 
-function showBlockPasteOverlay() {
+function showBlockPasteOverlay(mode) {
   ensureBlockCopyMenuStyles();
+  const replacing = mode === 'replace';
+  const label = replacing ? 'Replacing the block' : 'Adding the blocks';
+  const message = replacing ? 'Replacing the block…' : 'Adding the blocks…';
   let overlay = document.getElementById('gem-block-paste-overlay');
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = 'gem-block-paste-overlay';
-    overlay.setAttribute('role', 'alertdialog');
-    overlay.setAttribute('aria-label', 'Adding the blocks');
-    overlay.innerHTML = '<div class="gem-block-paste-overlay__spinner" role="status" aria-label="Adding the blocks"></div><p>Adding the blocks…</p>';
     document.body.appendChild(overlay);
   }
+  overlay.setAttribute('role', 'alertdialog');
+  overlay.setAttribute('aria-label', label);
+  overlay.innerHTML =
+    `<div class="gem-block-paste-overlay__spinner" role="status" aria-label="${label}"></div><p>${message}</p>`;
 }
 
 function hideBlockPasteOverlay() {
@@ -973,7 +977,7 @@ async function copyBlocksToClipboard(blockIds) {
 
 async function pasteBlocksFromClipboard(anchorId, placement) {
   exitBlockCopyMode();
-  showBlockPasteOverlay();
+  showBlockPasteOverlay(placement === 'replace' ? 'replace' : 'add');
   try {
     const id = String(anchorId || '').trim();
     if (!id) {
@@ -1000,10 +1004,14 @@ async function pasteBlocksFromClipboard(anchorId, placement) {
     await waitForPastedBlocks(blockIds);
     scrollToPastedBlocks(blockIds);
     const count = Number(result.count) || stored.blocks.length || 0;
-    const where = placement === 'below' ? 'below' : 'above';
-    const noun = count === 1 ? 'block' : 'blocks';
     hideBlockPasteOverlay();
-    gemCopyToast(`Added ${count} ${noun} ${where} this block.`);
+    if (placement === 'replace') {
+      gemCopyToast('Replaced this block with the copied block.');
+    } else {
+      const where = placement === 'below' ? 'below' : 'above';
+      const noun = count === 1 ? 'block' : 'blocks';
+      gemCopyToast(`Added ${count} ${noun} ${where} this block.`);
+    }
     if (typeof window.gemRefreshBlockTargetingFromLiveStore === 'function') {
       window.gemRefreshBlockTargetingFromLiveStore();
     }
@@ -1367,6 +1375,9 @@ async function openGemCopyMenu(btn) {
   ];
   if (canPaste) {
     menuItems.push(['paste-above', pasteMenuLabel(count, 'above')]);
+    if (count === 1) {
+      menuItems.push(['paste-replace', 'Paste & Replace This Block']);
+    }
     menuItems.push(['paste-below', pasteMenuLabel(count, 'below')]);
   }
   const menu = document.createElement('div');
@@ -1400,6 +1411,7 @@ async function openGemCopyMenu(btn) {
     if (action === 'copy-one') void copyBlocksToClipboard(blockId ? [blockId] : []);
     else if (action === 'copy-many') startBlockCopyMode(blockId);
     else if (action === 'paste-above') void pasteBlocksFromClipboard(blockId, 'above');
+    else if (action === 'paste-replace') void pasteBlocksFromClipboard(blockId, 'replace');
     else if (action === 'paste-below') void pasteBlocksFromClipboard(blockId, 'below');
   });
 }
@@ -2018,8 +2030,77 @@ function markEmarsysDraftDirty(doc, editables = []) {
   } catch (_) {}
 }
 
+function dispatchCampaignEditorDirtyHosts(extraDetail) {
+  const detail = Object.assign({ source: 'gem-image-alt' }, extraDetail || {});
+  const selectors = [
+    'vce-iframes-container',
+    'cb-content-renderer',
+    'vce-preview',
+    'cb-desktop-preview',
+    'cb-content-preview',
+  ];
+  selectors.forEach((sel) => {
+    try {
+      document.querySelectorAll(sel).forEach((host) => {
+        ['input', 'change', 'update', 'continuousChange'].forEach((type) => {
+          try {
+            host.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail }));
+          } catch (_) {
+            try {
+              host.dispatchEvent(new Event(type, { bubbles: true }));
+            } catch (_) {}
+          }
+        });
+      });
+    } catch (_) {}
+  });
+}
+
+function findImageEditableNudgeTarget(doc, img) {
+  if (!doc || !img) return img;
+  try {
+    const rect = img.getBoundingClientRect();
+    if (rect.width || rect.height) {
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const stack = doc.elementsFromPoint(cx, cy);
+      for (const el of stack) {
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'E-VCE-BORDERER' && el.getAttribute('highlight') === 'true') return el;
+      }
+    }
+  } catch (_) {}
+  try {
+    const bordererEl = doc.querySelector('e-vce-borderer-element');
+    if (bordererEl) return bordererEl;
+  } catch (_) {}
+  return img;
+}
+
+function markEmarsysImageAltDirty(doc, img, options = {}) {
+  if (!img) return;
+  const iframeDoc = doc || img.ownerDocument || document;
+  markEmarsysDraftDirty(iframeDoc, [img]);
+  dispatchCampaignEditorDirtyHosts({
+    eEditable: img.getAttribute?.('e-editable') || null,
+    blockId: img.getAttribute?.('e-block-id') || null,
+  });
+  if (options.nudge === false) return;
+  const delay = options.delayMs != null ? options.delayMs : 280;
+  const nudgeTarget = findImageEditableNudgeTarget(iframeDoc, img);
+  setTimeout(() => {
+    try {
+      if (!img.isConnected) return;
+      nudgeEmarsysDirtyDetectionViaFocus(iframeDoc, [nudgeTarget]);
+    } catch (_) {}
+  }, delay);
+}
+
 function nudgeEmarsysDirtyDetectionViaFocus(doc, editables = []) {
-  const target = editables && editables.find((el) => el && typeof el.focus === 'function');
+  let target = editables && editables.find((el) => el && typeof el.focus === 'function');
+  if (target && target.tagName === 'IMG' && target.hasAttribute('e-editable')) {
+    target = findImageEditableNudgeTarget(doc, target);
+  }
   if (!target) {
     try {
       console.log('[Gem][DraftDirty]', 'nudge:skip-no-target', { count: (editables || []).length });
@@ -2113,7 +2194,12 @@ function nudgeEmarsysDirtyDetectionViaFocus(doc, editables = []) {
       const sel = doc.getSelection && doc.getSelection();
       if (sel && typeof sel.removeAllRanges === 'function' && typeof sel.addRange === 'function') {
         const range = doc.createRange();
-        range.selectNodeContents(target);
+        const tag = (target.tagName || '').toUpperCase();
+        if (tag === 'IMG' || tag === 'E-VCE-BORDERER' || tag === 'E-VCE-BORDERER-ELEMENT') {
+          range.selectNode(target);
+        } else {
+          range.selectNodeContents(target);
+        }
         range.collapse(false);
         sel.removeAllRanges();
         sel.addRange(range);
@@ -2278,6 +2364,7 @@ function gemScheduleDraftSaveProbes(baseLabel, delaysMs) {
 
 window.gemFindTinyMCEEditorForElement = findTinyMCEEditorForElement;
 window.gemMarkEmarsysDraftDirty = markEmarsysDraftDirty;
+window.gemMarkEmarsysImageAltDirty = markEmarsysImageAltDirty;
 window.gemMarkEmarsysTextControlDirty = markEmarsysTextControlDirty;
 window.gemNudgeEmarsysDirtyDetectionViaFocus = nudgeEmarsysDirtyDetectionViaFocus;
 window.gemProbeDraftSaveState = gemProbeDraftSaveState;

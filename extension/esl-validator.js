@@ -6,7 +6,8 @@ console.log('[Gem] esl-validator.js loaded');
   if (window.__gemEslValidatorInstalled) return;
   window.__gemEslValidatorInstalled = true;
 
-  const DEBOUNCE_MS = 400;
+  // Wait for a typing pause before calling the API; see onTextMaybeChanged.
+  const DEBOUNCE_MS = 750;
   const POLL_MS = 250;
   const HOST_ATTR = 'data-gem-esl-validator-host';
   const ROOT_CLASS = 'gem-esl-validator';
@@ -302,6 +303,8 @@ console.log('[Gem] esl-validator.js loaded');
       this.root.hidden = true;
 
       this.state = 'hidden';
+      this.lastStableState = 'hidden';
+      this.lastStableErrors = [];
       this.generation = 0;
       this.lastText = null;
       this.wasVisible = false;
@@ -406,7 +409,7 @@ console.log('[Gem] esl-validator.js loaded');
       const root = this.getVisibilityRoot();
       if (!root || typeof root.addEventListener !== 'function') return;
       const onClick = (event) => {
-        if (this.state !== 'waiting') return;
+        if (!this.isUnsettled()) return;
         const buttons = this.getSubmitButtons() || [];
         if (!buttons.length) return;
         const target = event.target && event.target.closest
@@ -510,15 +513,47 @@ console.log('[Gem] esl-validator.js loaded');
         return;
       }
 
-      this.render('waiting', []);
       if (immediate) {
         this.validateNow(false);
         return;
       }
+
+      // Still typing: no API call or spinner yet. The last result stays, dimmed, and
+      // submit stays locked because the new text has not been checked.
+      this.cancelInFlightValidation();
+      if (this.state === 'waiting') {
+        this.render(this.lastStableState, this.lastStableErrors);
+      }
+
       this.debounceTimer = setTimeout(() => {
         this.debounceTimer = null;
         this.validateNow(false);
       }, this.debounceMs);
+      this.root.setAttribute('data-pending', '');
+      this.syncSubmitLock();
+    }
+
+    isUnsettled() {
+      return this.state === 'waiting' || !!this.debounceTimer;
+    }
+
+    syncSubmitLock() {
+      if (this.lockSubmitOnWaiting) this.setSubmitLocked(this.isUnsettled());
+      if (this.onStateChange) {
+        try {
+          this.onStateChange(this.state, this);
+        } catch (_) {}
+      }
+    }
+
+    cancelInFlightValidation() {
+      this.generation += 1;
+      if (this.abortController) {
+        try {
+          this.abortController.abort();
+        } catch (_) {}
+        this.abortController = null;
+      }
     }
 
     validateNow(force) {
@@ -575,15 +610,23 @@ console.log('[Gem] esl-validator.js loaded');
 
     render(state, errors) {
       this.state = state;
+      this.root.removeAttribute('data-pending');
       if (state === 'hidden') {
+        this.lastStableState = 'hidden';
+        this.lastStableErrors = [];
         this.root.hidden = true;
         this.root.innerHTML = '';
         this.root.removeAttribute('data-state');
         this.root.removeAttribute('title');
         this.root.removeAttribute('role');
         this.root.removeAttribute('tabindex');
-        this.setSubmitLocked(false);
+        this.syncSubmitLock();
         return;
+      }
+
+      if (state === 'pass' || state === 'fail' || state === 'unavailable') {
+        this.lastStableState = state;
+        this.lastStableErrors = Array.isArray(errors) ? errors.slice() : [];
       }
 
       this.root.hidden = false;
@@ -598,14 +641,7 @@ console.log('[Gem] esl-validator.js loaded');
         this.root.removeAttribute('role');
         this.root.removeAttribute('tabindex');
       }
-      if (this.lockSubmitOnWaiting) {
-        this.setSubmitLocked(state === 'waiting');
-      }
-      if (this.onStateChange) {
-        try {
-          this.onStateChange(this.state, this);
-        } catch (_) {}
-      }
+      this.syncSubmitLock();
     }
 
     setSubmitLocked(locked) {
@@ -622,13 +658,7 @@ console.log('[Gem] esl-validator.js loaded');
 
     clearPending() {
       this.clearDebounce();
-      this.generation += 1;
-      if (this.abortController) {
-        try {
-          this.abortController.abort();
-        } catch (_) {}
-        this.abortController = null;
-      }
+      this.cancelInFlightValidation();
     }
 
     destroy() {
@@ -871,7 +901,7 @@ console.log('[Gem] esl-validator.js loaded');
     const ok = modal && modal.querySelector('#gem-modal-ok-btn');
     if (!ok) return;
     const registry = modal._gemEslSnippetFieldRegistry;
-    const waiting = registry && registry.some((entry) => entry.session && entry.session.state === 'waiting');
+    const waiting = registry && registry.some((entry) => entry.session && entry.session.isUnsettled());
     setButtonLocked(ok, !!waiting);
   }
 
@@ -944,7 +974,7 @@ console.log('[Gem] esl-validator.js loaded');
       (event) => {
         const registry = modal._gemEslSnippetFieldRegistry;
         const waiting =
-          registry && registry.some((entry) => entry.session && entry.session.state === 'waiting');
+          registry && registry.some((entry) => entry.session && entry.session.isUnsettled());
         if (!waiting) return;
         const ok = modal.querySelector('#gem-modal-ok-btn');
         if (!ok) return;

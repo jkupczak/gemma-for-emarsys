@@ -39,6 +39,7 @@
   const VARIABLE_META_REQUEST = 'gem-campaign-variable-meta-request';
   const VARIABLE_META_RESPONSE = 'gem-campaign-variable-meta-response';
   const UPDATE_MULTILANGUAGE = '[UPDATER]UPDATE_MULTILANGUAGE';
+  const UPDATE_CONTENT = '[API]UPDATE_CONTENT';
 
   let draftFillUndoBody = '';
   let draftFillUndoCampaignId = '';
@@ -226,10 +227,150 @@
     try {
       const selector = document.querySelector('vce-languages-selector');
       if (!selector) return null;
+      try {
+        const hidden = selector.querySelector('input[type="hidden"]');
+        if (hidden && hidden.value) return String(hidden.value).trim();
+      } catch (_) {}
       const selected = selector.querySelector('e-select-option[selected="true"]');
-      return selected ? selected.getAttribute('value') : null;
+      if (selected && selected.getAttribute('value')) return selected.getAttribute('value');
+      const opts = selector.querySelectorAll('e-select-option');
+      for (let i = 0; i < opts.length; i += 1) {
+        const opt = opts[i];
+        const sel = opt.getAttribute && opt.getAttribute('selected');
+        if (sel === 'true' || sel === 'selected' || (sel === '' && opt.hasAttribute('selected'))) {
+          const value = opt.getAttribute('value');
+          if (value) return value;
+        }
+      }
     } catch (_) {
       return null;
+    }
+    return null;
+  }
+
+  function getImageAltOverridesRoot() {
+    try {
+      const top = window.top || window;
+      return top.__gemImageAltOverrides || {};
+    } catch (_) {
+      return window.__gemImageAltOverrides || {};
+    }
+  }
+
+  function gemDraftBlockIdMatches(blockId, targetBlockId) {
+    const a = String(blockId || '');
+    const b = String(targetBlockId || '');
+    if (!a || !b) return false;
+    return a === b || a.indexOf(b) === 0 || b.indexOf(a) === 0;
+  }
+
+  function applyImageAltOverrideToField(field, alt) {
+    if (!field || typeof field !== 'object') return false;
+    if (!field.attributes || typeof field.attributes !== 'object') {
+      try {
+        field.attributes = {};
+      } catch (_) {
+        return false;
+      }
+    }
+    const nextAlt = alt == null ? '' : String(alt);
+    // A missing ALT is not the same as an empty one: the template default shows instead.
+    if (field.attributes.alt != null && String(field.attributes.alt) === nextAlt) return false;
+    try {
+      field.attributes.alt = nextAlt;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Blocks an ALT edit may touch. Prefer an exact id; accept a shortened id only
+   * when it is unambiguous. Never widen to unrelated blocks: blocks built from the
+   * same template share e-editable names.
+   */
+  function findImageAltBlocks(blocks, blockId, eEditable) {
+    const list = (blocks || []).filter((block) => block && typeof block === 'object');
+    const id = blockId != null ? String(blockId) : '';
+    if (id) {
+      const exact = list.filter((block) => block._id != null && String(block._id) === id);
+      if (exact.length) return exact;
+      const loose = list.filter((block) => gemDraftBlockIdMatches(block._id, id));
+      return loose.length === 1 ? loose : [];
+    }
+    const holders = list.filter((block) => {
+      const field = block.content && block.content[eEditable];
+      return !!field && typeof field === 'object';
+    });
+    return holders.length === 1 ? holders : [];
+  }
+
+  function setImageAltOnBlock(block, eEditable, alt) {
+    if (!block.content || typeof block.content !== 'object') block.content = {};
+    const field = block.content[eEditable];
+    if (!field || typeof field !== 'object') {
+      block.content[eEditable] = { attributes: { alt: String(alt) }, hide_on_mobile: false };
+      return true;
+    }
+    return applyImageAltOverrideToField(field, alt);
+  }
+
+  function applyImageAltOverridesToCampaignContents(contents, overridesRoot) {
+    if (!contents || typeof contents !== 'object' || !overridesRoot) return 0;
+    let applied = 0;
+
+    Object.keys(overridesRoot).forEach((langKey) => {
+      const bucket = overridesRoot[langKey];
+      if (!bucket || typeof bucket !== 'object') return;
+      let entry = contents[langKey];
+      if (!entry && langKey) {
+        const norm = String(langKey).toLowerCase().replace(/_/g, '-');
+        const fuzzy = Object.keys(contents).find(
+          (k) => String(k).toLowerCase().replace(/_/g, '-') === norm
+        );
+        if (fuzzy) entry = contents[fuzzy];
+      }
+      if (!entry || !Array.isArray(entry.blocks)) return;
+
+      Object.keys(bucket).forEach((overrideKey) => {
+        const row = bucket[overrideKey];
+        if (!row || row.eEditable == null || row.alt == null) return;
+        const eEditable = String(row.eEditable);
+        const blockId = row.blockId != null ? String(row.blockId) : '';
+
+        findImageAltBlocks(entry.blocks, blockId, eEditable).forEach((block) => {
+          if (setImageAltOnBlock(block, eEditable, String(row.alt))) applied += 1;
+        });
+      });
+    });
+
+    return applied;
+  }
+
+  function patchDraftPayloadWithImageAltOverrides(bodyText) {
+    const text = typeof bodyText === 'string' ? bodyText : '';
+    if (!text) return bodyText;
+    const overridesRoot = getImageAltOverridesRoot();
+    if (!overridesRoot || !Object.keys(overridesRoot).length) return bodyText;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (_) {
+      return bodyText;
+    }
+
+    const campaign = campaignFromDraftPayload(parsed);
+    if (!campaign || !campaign.contents) return bodyText;
+
+    const applied = applyImageAltOverridesToCampaignContents(campaign.contents, overridesRoot);
+    if (!applied) return bodyText;
+
+    try {
+      console.log('[Gem][DraftData] Merged image ALT overrides into draft payload — fields:', applied);
+      return JSON.stringify(parsed);
+    } catch (_) {
+      return bodyText;
     }
   }
 
@@ -342,8 +483,24 @@
     }
 
     if (DRAFT_URL_PATTERN.test(url)) {
-      const requestBody = await readDraftRequestBody(args);
-      if (requestBody) postDraftSaveRequest(url, requestBody);
+      let requestBody = await readDraftRequestBody(args);
+      if (requestBody) {
+        const patchedBody = patchDraftPayloadWithImageAltOverrides(requestBody);
+        if (patchedBody !== requestBody) {
+          requestBody = patchedBody;
+          try {
+            const init = args[1] && typeof args[1] === 'object' ? { ...args[1] } : {};
+            init.method = init.method || (args[0] instanceof Request ? args[0].method : 'PUT');
+            init.body = patchedBody;
+            if (args[0] instanceof Request) {
+              args[0] = new Request(args[0].url, init);
+            } else {
+              args[1] = init;
+            }
+          } catch (_) {}
+        }
+        postDraftSaveRequest(url, requestBody);
+      }
     }
 
     const response = await originalFetch.apply(this, args);
@@ -409,7 +566,13 @@
     if (url && DRAFT_URL_PATTERN.test(url)) {
       const method = String(this._gemDraftMethod || 'GET').toUpperCase();
       if (method === 'PUT' || method === 'POST') {
-        postDraftSaveRequest(url, readXhrSendBody(args[0]));
+        let body = readXhrSendBody(args[0]);
+        const patchedBody = patchDraftPayloadWithImageAltOverrides(body);
+        if (patchedBody !== body) {
+          args[0] = patchedBody;
+          body = patchedBody;
+        }
+        postDraftSaveRequest(url, body);
       }
 
       this.addEventListener('load', function () {
@@ -525,6 +688,81 @@
     return { ok: true };
   }
 
+  /**
+   * Same action Image Properties OK uses. Emarsys always applies it to the selected
+   * language, so never call it for an edit that belongs to another one.
+   */
+  function dispatchUpdateContent(updateInfo) {
+    const rows = Array.isArray(updateInfo) ? updateInfo : [];
+    if (!rows.length) {
+      return { ok: false, error: 'No content updates to apply.' };
+    }
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    try {
+      editor.zone.run(function () {
+        editor.store.dispatch({
+          type: UPDATE_CONTENT,
+          payload: { updateInfo: rows },
+        });
+      });
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'The editor rejected the content update.' };
+    }
+    return { ok: true, updateInfo: rows };
+  }
+
+  // `force` includes rows whose ALT already matches, to replay an earlier failed commit.
+  function buildImageAltUpdateInfo(matches, target, force) {
+    const eEditable = String(target.eEditable);
+    const alt = String(target.alt);
+    const updateInfo = [];
+
+    matches.forEach(function (block) {
+      const field = block.content && block.content[eEditable];
+      if (!field || typeof field !== 'object') {
+        updateInfo.push({
+          blockId: block._id,
+          change: {
+            contentPath: eEditable,
+            newContent: { attributes: { alt: alt }, hide_on_mobile: false },
+          },
+        });
+        return;
+      }
+
+      const stored = field.attributes && field.attributes.alt;
+      if (!force && stored != null && String(stored) === alt) return;
+      // Only the ALT path: replacing the whole field would drop its link and settings.
+      updateInfo.push({
+        blockId: block._id,
+        change: { contentPath: eEditable + '.attributes.alt', newContent: alt },
+      });
+    });
+
+    return updateInfo;
+  }
+
+  function verifyImageAltsStored(afterEntry, targets) {
+    return (targets || []).every(function (target) {
+      const blocks = findImageAltBlocks(
+        afterEntry && afterEntry.blocks,
+        target.blockId,
+        String(target.eEditable)
+      );
+      return (
+        blocks.length > 0 &&
+        blocks.every(function (block) {
+          const field = block.content && block.content[String(target.eEditable)];
+          return (
+            !!(field && field.attributes) && String(field.attributes.alt) === String(target.alt)
+          );
+        })
+      );
+    });
+  }
 
   function rememberDraftFillUndo(body, campaignId) {
     draftFillUndoBody = String(body || '');
@@ -706,6 +944,16 @@
       return { ok: false, error: 'The current language does not have a block list.' };
     }
 
+    const placement =
+      options.placement === 'below' ? 'below' :
+      options.placement === 'replace' ? 'replace' : 'above';
+    if (placement === 'replace' && parsed.blocks.length !== 1) {
+      return { ok: false, error: 'Paste and replace only works with one copied block.' };
+    }
+    if (placement === 'replace' && !options.anchorId) {
+      return { ok: false, error: 'Choose a block to replace.' };
+    }
+
     const used = {};
     content.blocks.forEach(function (block) {
       if (block && block._id != null) used[String(block._id)] = true;
@@ -714,6 +962,24 @@
       has: function (id) { return !!used[id]; },
       add: function (id) { used[id] = true; },
     };
+
+    let at = 0;
+    if (options.anchorId) {
+      const anchor = String(options.anchorId);
+      const index = content.blocks.findIndex(function (block) {
+        return block && String(block._id) === anchor;
+      });
+      if (index < 0) return { ok: false, error: 'That block is not in the current language.' };
+      if (placement === 'replace') {
+        const removed = content.blocks[index];
+        if (removed && removed._id != null) delete used[String(removed._id)];
+        content.blocks = content.blocks.slice(0, index).concat(content.blocks.slice(index + 1));
+        at = index;
+      } else {
+        at = placement === 'below' ? index + 1 : index;
+      }
+    }
+
     const inserted = [];
     parsed.blocks.forEach(function (block) {
       if (!block || typeof block !== 'object' || Array.isArray(block)) return;
@@ -731,15 +997,6 @@
     });
     if (!inserted.length) return { ok: false, error: 'The copied text does not include any blocks.' };
 
-    let at = 0;
-    if (options.anchorId) {
-      const anchor = String(options.anchorId);
-      const index = content.blocks.findIndex(function (block) {
-        return block && String(block._id) === anchor;
-      });
-      if (index < 0) return { ok: false, error: 'That block is not in the current language.' };
-      at = options.placement === 'below' ? index + 1 : index;
-    }
     content.blocks = content.blocks.slice(0, at).concat(inserted, content.blocks.slice(at));
     const loaded = commitLoadedCampaign(campaign);
     if (!loaded.ok) return loaded;
@@ -758,6 +1015,169 @@
         locale: locale != null ? String(locale) : null,
       }, '*');
     } catch (_) {}
+  }
+
+  function normalizeLocaleKey(value) {
+    return String(value || '').toLowerCase().replace(/_/g, '-').trim();
+  }
+
+  function imageAltOverrideBuckets(locale) {
+    const root = getImageAltOverridesRoot();
+    const norm = normalizeLocaleKey(locale);
+    return Object.keys(root)
+      .filter((key) => key === 'unknown' || normalizeLocaleKey(key) === norm)
+      .map((key) => root[key])
+      .filter((bucket) => bucket && typeof bucket === 'object');
+  }
+
+  function imageAltOverrideKey(target) {
+    return (target.blockId != null ? String(target.blockId) : '') + ':' + String(target.eEditable);
+  }
+
+  // Overrides are replayed onto the preview and every draft save. Once the store
+  // has the ALT they must go, or they would undo later edits to the same image.
+  function forgetImageAltOverrides(locale, targets) {
+    imageAltOverrideBuckets(locale).forEach((bucket) => {
+      targets.forEach((target) => { delete bucket[imageAltOverrideKey(target)]; });
+    });
+  }
+
+  /**
+   * Commit image ALT on the live store. Prefer [API]UPDATE_CONTENT (Image Properties OK).
+   * Use UPDATE_MULTILANGUAGE (reloads the preview) if that fails, or if `target.lang`,
+   * the language the edit was typed in, is no longer the selected one.
+   */
+  function commitImageAltsInLiveEditor(rawTargets) {
+    const targets = (rawTargets || []).filter((target) => target && target.eEditable && target.alt != null);
+    if (!targets.length) return { ok: false, error: 'No image to update.' };
+
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    const payload = payloadFromEditorState(state);
+    if (!payload) return { ok: false, error: 'The editor does not have an email loaded yet.' };
+
+    const contents = payload.campaign.contents;
+    const wanted = targets[0].lang || state.core.selectedLocale;
+    const locale = Object.keys(contents).find((key) => key === wanted) ||
+      Object.keys(contents).find((key) => normalizeLocaleKey(key) === normalizeLocaleKey(wanted));
+    if (!locale || !contents[locale] || !Array.isArray(contents[locale].blocks)) {
+      return { ok: false, error: 'That language does not have a block list.', locale: wanted || null };
+    }
+
+    const blocks = contents[locale].blocks;
+    const hadFallback = imageAltOverrideBuckets(locale).some((bucket) =>
+      targets.some((target) => !!bucket[imageAltOverrideKey(target)])
+    );
+
+    const updateInfo = [];
+    for (let i = 0; i < targets.length; i += 1) {
+      const target = targets[i];
+      const matches = findImageAltBlocks(blocks, target.blockId, String(target.eEditable));
+      if (!matches.length) {
+        return { ok: false, error: 'Could not match the image to one block.', locale: locale };
+      }
+      updateInfo.push.apply(updateInfo, buildImageAltUpdateInfo(matches, target, hadFallback));
+    }
+
+    if (!updateInfo.length) {
+      return { ok: true, changed: 0, locale: locale, storeDispatched: false };
+    }
+
+    if (locale === state.core.selectedLocale) {
+      const contentDispatched = dispatchUpdateContent(updateInfo);
+      if (contentDispatched.ok) {
+        const after = readStoreState(editor.store);
+        const afterEntry =
+          after &&
+          after.core &&
+          after.core.campaign &&
+          after.core.campaign.contents &&
+          after.core.campaign.contents[locale];
+        if (verifyImageAltsStored(afterEntry, targets)) {
+          forgetImageAltOverrides(locale, targets);
+          notifyCampaignBlocksChanged(locale);
+          try {
+            console.log(
+              '[Gem][DraftData] Image ALT committed via UPDATE_CONTENT — locale:',
+              locale,
+              'updates:',
+              updateInfo.length
+            );
+          } catch (_) {}
+          return {
+            ok: true,
+            changed: updateInfo.length,
+            locale: locale,
+            storeDispatched: true,
+            dispatchType: UPDATE_CONTENT,
+          };
+        }
+      }
+    }
+
+    let campaign = null;
+    try {
+      campaign = JSON.parse(JSON.stringify(payload.campaign));
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : 'Could not copy the current email.',
+      };
+    }
+
+    let changed = 0;
+    for (let i = 0; i < targets.length; i += 1) {
+      const target = targets[i];
+      const eEditable = String(target.eEditable);
+      const matches = findImageAltBlocks(campaign.contents[locale].blocks, target.blockId, eEditable);
+      if (!matches.length) {
+        return { ok: false, error: 'Could not match the image to one block.', locale: locale };
+      }
+      matches.forEach(function (block) {
+        if (setImageAltOnBlock(block, eEditable, String(target.alt))) changed += 1;
+      });
+    }
+
+    const dispatched = dispatchCampaign(campaign);
+    if (!dispatched.ok) return dispatched;
+
+    const after = readStoreState(editor.store);
+    const afterEntry =
+      after &&
+      after.core &&
+      after.core.campaign &&
+      after.core.campaign.contents &&
+      after.core.campaign.contents[locale];
+    if (!verifyImageAltsStored(afterEntry, targets)) {
+      return {
+        ok: false,
+        error: 'The editor did not keep the ALT text.',
+        locale: locale,
+        storeDispatched: true,
+        dispatchType: UPDATE_MULTILANGUAGE,
+      };
+    }
+
+    forgetImageAltOverrides(locale, targets);
+    notifyCampaignBlocksChanged(locale);
+    try {
+      console.log(
+        '[Gem][DraftData] Image ALT committed via UPDATE_MULTILANGUAGE fallback — locale:',
+        locale,
+        'fields:',
+        changed
+      );
+    } catch (_) {}
+    return {
+      ok: true,
+      changed: changed,
+      locale: locale,
+      storeDispatched: true,
+      dispatchType: UPDATE_MULTILANGUAGE,
+    };
   }
 
   function readLiveSlimBlocks(preferredLang) {
@@ -1571,6 +1991,10 @@
       window.postMessage(Object.assign({ source: SKELETON_RESPONSE, requestId: requestId }, result || { ok: false, error: 'Could not read the email.' }), '*');
     } catch (_) {}
   });
+
+  try {
+    window.__gemCommitImageAltsInLiveEditor = commitImageAltsInLiveEditor;
+  } catch (_) {}
 
   console.log('[Gem][DraftData] Fetch + XHR interceptor installed.');
 })();

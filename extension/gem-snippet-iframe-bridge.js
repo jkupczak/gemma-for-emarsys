@@ -308,12 +308,13 @@
   }
 
   function queryDocsForElement(fn) {
-    const docs = [document];
+    const rootDoc = getRootDocument();
+    const docs = [rootDoc, document];
     try {
-      document.querySelectorAll('iframe').forEach((iframe) => {
+      deepQuerySelectorAll(rootDoc, 'iframe').forEach((iframe) => {
         try {
           const idoc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
-          if (idoc) docs.push(idoc);
+          if (idoc && docs.indexOf(idoc) === -1) docs.push(idoc);
         } catch (_) {}
       });
     } catch (_) {}
@@ -349,7 +350,11 @@
         const prefix = blockId.slice(0, 8);
         const byBlock = matches.find((el) => {
           try {
-            const id = el.getAttribute('e-block-id') || '';
+            let id = el.getAttribute('e-block-id') || '';
+            if (!id && el.closest) {
+              const block = el.closest('[e-block-id]');
+              id = block ? block.getAttribute('e-block-id') || '' : '';
+            }
             return id === blockId || id === prefix || blockId.indexOf(id) === 0;
           } catch (_) {
             return false;
@@ -521,21 +526,180 @@
     };
   }
 
-  function getSelectedLanguageCode() {
+  function notifyVcePluginsForImageAlt(target, el) {
+    const fired = [];
+    const alt = target && target.alt != null ? String(target.alt) : '';
+    const eEditable = target && target.eEditable != null ? String(target.eEditable) : '';
+    const blockId = target && target.blockId ? String(target.blockId) : '';
+    const editableId = blockId && eEditable ? `${blockId}:${eEditable}` : eEditable || null;
+    const iframeWin = el && el.ownerDocument && el.ownerDocument.defaultView;
+
+    const detail = {
+      editableId,
+      eEditable: eEditable || null,
+      blockId: blockId || null,
+      alt,
+      attributes: { alt },
+      data: alt,
+      content: alt,
+      value: alt,
+      fieldType: 'image',
+      window: iframeWin || null,
+    };
+
+    const rootDoc = getRootDocument();
+    const hosts = [
+      ...deepQuerySelectorAll(rootDoc, 'vce-plugin-editable-text'),
+      ...deepQuerySelectorAll(rootDoc, 'vce-preview'),
+      ...deepQuerySelectorAll(rootDoc, 'vce-iframes-container'),
+      ...deepQuerySelectorAll(rootDoc, 'cb-content-renderer'),
+      ...deepQuerySelectorAll(rootDoc, 'cb-desktop-preview'),
+    ];
+
+    hosts.forEach((host) => {
+      ['change', 'continuousChange', 'update', 'input'].forEach((type) => {
+        try {
+          host.dispatchEvent(
+            new CustomEvent(type, {
+              bubbles: true,
+              composed: true,
+              detail,
+            })
+          );
+          fired.push(`${(host.tagName || '?').toLowerCase()}:${type}`);
+        } catch (_) {}
+      });
+    });
+
+    return {
+      hostCount: hosts.length,
+      editableId,
+      fired: fired.slice(0, 40),
+    };
+  }
+
+  function patchCachedSnapshotsForImageAlts(targets, lang) {
+    const pageWin = getCampaignPageWindow();
+    const snaps = pageWin.__gemContentBlocksSnapshots || {};
+    let touched = 0;
+    Object.keys(snaps).forEach((id) => {
+      const campaign = extractCampaignFromNode(snaps[id]);
+      if (!campaign) return;
+      (targets || []).forEach((target) => {
+        const patched = patchCampaignImageAlt(campaign, target, target && target.alt, lang);
+        if ((patched || []).some((r) => r.changed)) touched += 1;
+      });
+    });
+    if (touched) invalidateCampaignModelsCache();
+    return touched;
+  }
+
+  function getRootDocument() {
     try {
-      const selector = document.querySelector('vce-languages-selector');
-      if (!selector) return null;
-      const selected = selector.querySelector('e-select-option[selected="true"]');
-      return selected ? selected.getAttribute('value') : null;
+      return window.top && window.top.document ? window.top.document : document;
     } catch (_) {
-      return null;
+      return document;
     }
   }
 
+  function getCampaignPageWindow() {
+    try {
+      return window.top || window;
+    } catch (_) {
+      return window;
+    }
+  }
+
+  function getBodyFieldOverridesRoot() {
+    const pageWin = getCampaignPageWindow();
+    pageWin.__gemBodyFieldOverrides = pageWin.__gemBodyFieldOverrides || {};
+    return pageWin.__gemBodyFieldOverrides;
+  }
+
+  function getImageAltOverridesRoot() {
+    const pageWin = getCampaignPageWindow();
+    pageWin.__gemImageAltOverrides = pageWin.__gemImageAltOverrides || {};
+    return pageWin.__gemImageAltOverrides;
+  }
+
+  function findLanguageSelector() {
+    const rootDoc = getRootDocument();
+    try {
+      const direct = rootDoc.querySelector('vce-languages-selector');
+      if (direct) return direct;
+    } catch (_) {}
+    try {
+      const matches = deepQuerySelectorAll(rootDoc, 'vce-languages-selector');
+      if (matches.length) return matches[0];
+    } catch (_) {}
+    try {
+      const matches = deepQuerySelectorAll(document, 'vce-languages-selector');
+      if (matches.length) return matches[0];
+    } catch (_) {}
+    return null;
+  }
+
+  function isLanguageOptionSelected(opt) {
+    if (!opt) return false;
+    try {
+      const attr = opt.getAttribute && opt.getAttribute('selected');
+      if (attr === 'true' || attr === 'selected') return true;
+      if (attr === '' && opt.hasAttribute && opt.hasAttribute('selected')) return true;
+      if (typeof opt.selected === 'boolean' && opt.selected) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function getLanguageHintForContentOverride() {
+    try {
+      const pending = getCampaignPageWindow().__gemBodyPendingLang;
+      if (pending && !isPlaceholderLangKey(pending)) return String(pending).trim();
+    } catch (_) {}
+    return getSelectedLanguageCode();
+  }
+
+  function getSelectedLanguageCode() {
+    const selector = findLanguageSelector();
+    if (!selector) return null;
+
+    try {
+      const hidden = selector.querySelector('input[type="hidden"]');
+      if (hidden && hidden.value && !isPlaceholderLangKey(hidden.value)) {
+        return String(hidden.value).trim();
+      }
+    } catch (_) {}
+
+    try {
+      const options = Array.from(selector.querySelectorAll('e-select-option')).filter((opt) => {
+        if (!opt || opt.nodeType !== Node.ELEMENT_NODE) return false;
+        const disabledAttr = opt.getAttribute && opt.getAttribute('disabled');
+        const ariaDisabled = opt.getAttribute && opt.getAttribute('aria-disabled');
+        return !disabledAttr && ariaDisabled !== 'true';
+      });
+      const selectedOpt = options.find(isLanguageOptionSelected);
+      if (selectedOpt) {
+        const value = selectedOpt.getAttribute('value') || selectedOpt.id || null;
+        if (value && !isPlaceholderLangKey(value)) return String(value).trim();
+      }
+    } catch (_) {}
+
+    try {
+      const legacy = selector.querySelector('e-select-option[selected="true"]');
+      if (legacy) {
+        const value = legacy.getAttribute('value');
+        if (value && !isPlaceholderLangKey(value)) return String(value).trim();
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
   function rememberFieldOverrides(targets) {
-    const lang = getSelectedLanguageCode() || 'unknown';
-    window.__gemBodyFieldOverrides = window.__gemBodyFieldOverrides || {};
-    const bucket = window.__gemBodyFieldOverrides[lang] || (window.__gemBodyFieldOverrides[lang] = {});
+    const models = collectCampaignModels();
+    const primary = models[0] && models[0].campaign;
+    const lang = resolveCampaignContentLangKey(primary, getSelectedLanguageCode());
+    const overridesRoot = getBodyFieldOverridesRoot();
+    const bucket = overridesRoot[lang] || (overridesRoot[lang] = {});
     const remembered = [];
 
     (targets || []).forEach((target) => {
@@ -640,9 +804,11 @@
 
   function applyFieldOverridesToHtml(html, lang) {
     const source = String(html || '');
-    const overridesRoot = window.__gemBodyFieldOverrides || {};
-    const langKey = lang || getSelectedLanguageCode() || window.__gemBodyPendingLang || null;
-    const bucket = (langKey && overridesRoot[langKey]) || null;
+    const overridesRoot = getBodyFieldOverridesRoot();
+    const { entries: bucket, lang: langKey } = pickMergedOverrideBucket(
+      overridesRoot,
+      lang || getLanguageHintForContentOverride() || null
+    );
     if (!bucket || !source) {
       return { html: source, changed: false, applied: 0, lang: langKey };
     }
@@ -667,15 +833,432 @@
     return { html: next, changed: applied > 0, applied, lang: langKey };
   }
 
-  function installPreviewContentOverrideHook() {
-    if (window.__gemBodyContentOverrideHookInstalled) return;
-    // Only meaningful on the parent campaign page that owns vce-iframes-container.
-    if (!document.querySelector && true) {
-      /* keep going; query later via observer */
-    }
-    window.__gemBodyContentOverrideHookInstalled = true;
+  function escapeHtmlAttributeValue(value) {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/\u0000/g, '');
+  }
 
-    document.addEventListener(
+  function setAltOnImgOpenTag(openTag, newAlt) {
+    const tag = String(openTag || '');
+    const escaped = escapeHtmlAttributeValue(newAlt);
+    // Function replacers: ALT text such as "Save $15" must not expand as $1.
+    const altAttr = /(\s)alt\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i;
+    if (altAttr.test(tag)) {
+      return tag.replace(altAttr, (match, space) => `${space}alt="${escaped}"`);
+    }
+    if (/\/\s*>$/.test(tag)) {
+      return tag.replace(/\s*\/\s*>$/, () => ` alt="${escaped}" />`);
+    }
+    return tag.replace(/>$/, () => ` alt="${escaped}">`);
+  }
+
+  function replaceEditableAltInHtmlString(html, eEditable, newAlt, blockId) {
+    const source = String(html || '');
+    const name = String(eEditable || '');
+    if (!source || !name) {
+      return { ok: false, reason: 'missing-args', html: source };
+    }
+
+    const marker = `e-editable="${name}"`;
+    const altMarker = `e-editable='${name}'`;
+    let searchFrom = 0;
+
+    while (searchFrom < source.length) {
+      let markerIdx = source.indexOf(marker, searchFrom);
+      let markerLen = marker.length;
+      if (markerIdx === -1) {
+        markerIdx = source.indexOf(altMarker, searchFrom);
+        markerLen = altMarker.length;
+      }
+      if (markerIdx === -1) break;
+
+      const tagStart = source.lastIndexOf('<', markerIdx);
+      if (tagStart === -1 || tagStart < searchFrom) {
+        searchFrom = markerIdx + markerLen;
+        continue;
+      }
+
+      const tagEnd = source.indexOf('>', markerIdx);
+      if (tagEnd === -1) break;
+
+      const openTag = source.slice(tagStart, tagEnd + 1);
+      if (!/^<\s*img\b/i.test(openTag)) {
+        searchFrom = tagEnd + 1;
+        continue;
+      }
+
+      if (blockId) {
+        const openHasBlock =
+          openTag.indexOf(`e-block-id="${blockId}"`) !== -1 ||
+          openTag.indexOf(`e-block-id='${blockId}'`) !== -1;
+        if (!openHasBlock) {
+          const rest = source.slice(tagEnd + 1);
+          const laterWithBlock =
+            (rest.indexOf(`e-editable="${name}"`) !== -1 ||
+              rest.indexOf(`e-editable='${name}'`) !== -1) &&
+            (rest.indexOf(`e-block-id="${blockId}"`) !== -1 ||
+              rest.indexOf(`e-block-id='${blockId}'`) !== -1);
+          if (laterWithBlock) {
+            searchFrom = tagEnd + 1;
+            continue;
+          }
+        }
+      }
+
+      const prevAltMatch = openTag.match(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const prevAlt = prevAltMatch
+        ? String(prevAltMatch[1] || prevAltMatch[2] || prevAltMatch[3] || '')
+        : '';
+      const nextAlt = newAlt == null ? '' : String(newAlt);
+      if (prevAltMatch && (prevAlt === nextAlt || prevAlt === escapeHtmlAttributeValue(nextAlt))) {
+        return { ok: true, changed: false, html: source, prevAlt, nextAlt };
+      }
+
+      const nextOpenTag = setAltOnImgOpenTag(openTag, nextAlt);
+      const next = source.slice(0, tagStart) + nextOpenTag + source.slice(tagEnd + 1);
+      return { ok: true, changed: true, html: next, prevAlt, nextAlt };
+    }
+
+    return { ok: false, reason: 'no-match', html: source };
+  }
+
+  function normalizeLangKey(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/_/g, '-')
+      .trim();
+  }
+
+  function isPlaceholderLangKey(value) {
+    const norm = normalizeLangKey(value);
+    return !norm || norm === 'unknown';
+  }
+
+  function resolveCampaignContentLangKey(campaign, preferred) {
+    const keys =
+      campaign && campaign.contents && typeof campaign.contents === 'object'
+        ? Object.keys(campaign.contents)
+        : [];
+
+    let pref = preferred;
+    if (isPlaceholderLangKey(pref)) pref = '';
+    if (!pref) {
+      const selected = getSelectedLanguageCode();
+      if (selected && !isPlaceholderLangKey(selected)) pref = selected;
+    }
+    if (!pref) {
+      const pending = getCampaignPageWindow().__gemBodyPendingLang;
+      if (pending && !isPlaceholderLangKey(pending)) pref = String(pending).trim();
+    }
+
+    if (!keys.length) return pref || 'unknown';
+    if (pref && keys.includes(pref)) return pref;
+
+    const normPref = isPlaceholderLangKey(pref) ? '' : normalizeLangKey(pref);
+    if (normPref) {
+      const fuzzy = keys.find((k) => normalizeLangKey(k) === normPref);
+      if (fuzzy) return fuzzy;
+    }
+
+    if (!isPlaceholderLangKey(pref)) return pref;
+    return keys[0] || 'unknown';
+  }
+
+  function pickMergedOverrideBucket(overridesRoot, langHint) {
+    const root = overridesRoot && typeof overridesRoot === 'object' ? overridesRoot : {};
+    const hint = langHint || getLanguageHintForContentOverride() || getSelectedLanguageCode() || null;
+    let resolved = hint;
+    if (!isPlaceholderLangKey(hint) && root[hint]) {
+      resolved = hint;
+    } else if (!isPlaceholderLangKey(hint)) {
+      const normHint = normalizeLangKey(hint);
+      const fuzzyKey = Object.keys(root).find((k) => normalizeLangKey(k) === normHint);
+      if (fuzzyKey) resolved = fuzzyKey;
+    }
+    if (isPlaceholderLangKey(resolved) || (!root[resolved] && !root.unknown)) {
+      const models = collectCampaignModels();
+      const primary = models[0] && models[0].campaign;
+      resolved = resolveCampaignContentLangKey(primary, hint);
+    }
+
+    const bucketKeys = [];
+    const seen = new Set();
+
+    function pushKey(key) {
+      if (!key || seen.has(key) || !root[key] || typeof root[key] !== 'object') return;
+      seen.add(key);
+      bucketKeys.push(key);
+    }
+
+    pushKey('unknown');
+    const normResolved = isPlaceholderLangKey(resolved) ? '' : normalizeLangKey(resolved);
+    Object.keys(root).forEach((k) => {
+      if (k === 'unknown') return;
+      if (normResolved && normalizeLangKey(k) === normResolved) pushKey(k);
+    });
+    pushKey(resolved);
+
+    if (!bucketKeys.length) {
+      return { entries: null, lang: resolved || langHint || null };
+    }
+
+    const merged = {};
+    bucketKeys.forEach((key) => {
+      const bucket = root[key];
+      Object.keys(bucket).forEach((fieldKey) => {
+        merged[fieldKey] = bucket[fieldKey];
+      });
+    });
+
+    return { entries: merged, lang: resolved || bucketKeys[bucketKeys.length - 1] };
+  }
+
+  // The language the ALT was typed in, which may no longer be the selected one.
+  function imageAltTargetLang(targets) {
+    const pinned = (targets || []).find((target) => target && target.lang);
+    return pinned ? String(pinned.lang) : getSelectedLanguageCode();
+  }
+
+  function rememberImageAltOverrides(targets) {
+    const models = collectCampaignModels();
+    const primary = models[0] && models[0].campaign;
+    const lang = resolveCampaignContentLangKey(primary, imageAltTargetLang(targets));
+    const selectedLang = getSelectedLanguageCode();
+    const overridesRoot = getImageAltOverridesRoot();
+    const bucket = overridesRoot[lang] || (overridesRoot[lang] = {});
+    const remembered = [];
+
+    (targets || []).forEach((target) => {
+      if (!target || target.eEditable == null || target.alt == null) return;
+      const eEditable = String(target.eEditable);
+      const blockId = target.blockId != null ? String(target.blockId) : '';
+      const key = `${blockId}:${eEditable}`;
+      const entry = {
+        alt: String(target.alt),
+        eEditable,
+        blockId,
+        at: Date.now(),
+      };
+      bucket[key] = entry;
+      try {
+        if (overridesRoot.unknown && lang !== 'unknown') {
+          delete overridesRoot.unknown[key];
+        }
+      } catch (_) {}
+      remembered.push({ lang, key, altLen: String(target.alt).length });
+    });
+
+    invalidateCampaignModelsCache();
+
+    console.log(GEM_BODY_SYNC_LOG, 'image-alt-overrides-remember', {
+      lang,
+      selectedLang: selectedLang || null,
+      modelCount: models.length,
+      modelSources: models.slice(0, 4).map((m) => m.source),
+      overridesOn: getCampaignPageWindow() === window ? 'campaign-page' : 'iframe-mirrored-to-top',
+      count: remembered.length,
+      keys: remembered.map((r) => r.key),
+    });
+    return remembered;
+  }
+
+  function applyImageAltOverridesToHtml(html, lang) {
+    const source = String(html || '');
+    const overridesRoot = getImageAltOverridesRoot();
+    const { entries: bucket, lang: langKey } = pickMergedOverrideBucket(
+      overridesRoot,
+      lang || getLanguageHintForContentOverride() || null
+    );
+    if (!bucket || !source) {
+      return { html: source, changed: false, applied: 0, lang: langKey };
+    }
+
+    let next = source;
+    let applied = 0;
+    Object.keys(bucket).forEach((key) => {
+      const entry = bucket[key];
+      if (!entry || entry.alt == null || entry.eEditable == null) return;
+      const replaced = replaceEditableAltInHtmlString(
+        next,
+        entry.eEditable,
+        String(entry.alt),
+        entry.blockId || ''
+      );
+      if (replaced.ok && replaced.changed) {
+        next = replaced.html;
+        applied += 1;
+      }
+    });
+
+    return { html: next, changed: applied > 0, applied, lang: langKey };
+  }
+
+  function patchCampaignImageAltOnBlock(block, blockIndex, langKey, target, eEditable, nextAlt) {
+    const results = [];
+    if (!block) return results;
+    if (!block.content || typeof block.content !== 'object') {
+      try {
+        block.content = {};
+      } catch (_) {
+        return results;
+      }
+    }
+    if (target.blockId && !blockIdMatches(block._id, target.blockId)) return results;
+
+    let field = block.content[eEditable];
+    let created = false;
+    if (!field || typeof field !== 'object') {
+      try {
+        field = { attributes: { alt: nextAlt }, hide_on_mobile: false };
+        block.content[eEditable] = field;
+        created = true;
+      } catch (e) {
+        results.push({
+          lang: langKey,
+          blockId: block._id,
+          eEditable,
+          changed: false,
+          error: e && e.message ? e.message : String(e),
+          blockIndex,
+        });
+        return results;
+      }
+    }
+
+    if (!field.attributes || typeof field.attributes !== 'object') {
+      try {
+        field.attributes = {};
+      } catch (_) {
+        return results;
+      }
+    }
+
+    const before = field.attributes.alt != null ? String(field.attributes.alt) : '';
+    if (!created && field.attributes.alt != null && before === nextAlt) {
+      results.push({
+        lang: langKey,
+        blockId: block._id,
+        eEditable,
+        changed: false,
+        blockIndex,
+      });
+      return results;
+    }
+
+    try {
+      field.attributes.alt = nextAlt;
+      results.push({
+        lang: langKey,
+        blockId: block._id,
+        eEditable,
+        changed: true,
+        created,
+        beforeLen: before.length,
+        afterLen: nextAlt.length,
+        blockIndex,
+      });
+    } catch (e) {
+      results.push({
+        lang: langKey,
+        blockId: block._id,
+        eEditable,
+        changed: false,
+        error: e && e.message ? e.message : String(e),
+        blockIndex,
+      });
+    }
+    return results;
+  }
+
+  function patchCampaignImageAlt(campaign, target, alt, lang) {
+    const results = [];
+    if (!campaign || !campaign.contents || typeof campaign.contents !== 'object') {
+      return results;
+    }
+    const eEditable = target && target.eEditable != null ? String(target.eEditable) : '';
+    if (!eEditable) return results;
+    const nextAlt = alt == null ? '' : String(alt);
+
+    const langKey = resolveCampaignContentLangKey(campaign, lang || getSelectedLanguageCode());
+    const entry = campaign.contents[langKey];
+    const blocks = entry && Array.isArray(entry.blocks) ? entry.blocks : [];
+
+    // Never widen past the matching block: templates reuse e-editable names.
+    const id = target.blockId ? String(target.blockId) : '';
+    let matches;
+    if (id) {
+      matches = blocks.filter((block) => block && String(block._id) === id);
+      if (!matches.length) {
+        matches = blocks.filter((block) => block && blockIdMatches(block._id, id));
+        if (matches.length !== 1) matches = [];
+      }
+    } else {
+      matches = blocks.filter((block) => {
+        const field = block && block.content && block.content[eEditable];
+        return !!field && typeof field === 'object';
+      });
+      if (matches.length !== 1) matches = [];
+    }
+
+    matches.forEach((block) => {
+      results.push(
+        ...patchCampaignImageAltOnBlock(block, blocks.indexOf(block), langKey, target, eEditable, nextAlt)
+      );
+    });
+
+    return results;
+  }
+
+  function patchLiveCampaignImageAlts(targets) {
+    const lang = resolveCampaignContentLangKey(
+      (collectCampaignModels()[0] || {}).campaign,
+      imageAltTargetLang(targets)
+    );
+    const models = collectCampaignModels();
+    const report = {
+      lang,
+      modelCount: models.length,
+      modelSources: models.map((m) => m.source),
+      patches: [],
+    };
+
+    models.forEach((entry) => {
+      (targets || []).forEach((target) => {
+        const alt = target && target.alt != null ? String(target.alt) : '';
+        const patched = patchCampaignImageAlt(entry.campaign, target, alt, lang);
+        if (patched.length) {
+          report.patches.push({ source: entry.source, results: patched });
+        }
+      });
+    });
+
+    console.log(
+      GEM_BODY_SYNC_LOG,
+      'campaign-image-alt-flat',
+      `lang=${lang || '-'} selected=${getSelectedLanguageCode() || '-'} models=${models.length} sources=${report.modelSources.join(',') || 'none'} ` +
+        (report.patches.length
+          ? report.patches
+              .map((p) => {
+                const changed = (p.results || []).filter((r) => r.changed).length;
+                const total = (p.results || []).length;
+                return `${p.source}:changed=${changed}/${total}`;
+              })
+              .join(' | ')
+          : 'patched=none')
+    );
+
+    return report;
+  }
+
+  function installPreviewContentOverrideHook() {
+    const pageWin = getCampaignPageWindow();
+    const rootDoc = getRootDocument();
+    if (pageWin.__gemBodyContentOverrideHookInstalled) return;
+    pageWin.__gemBodyContentOverrideHookInstalled = true;
+
+    rootDoc.addEventListener(
       'click',
       (event) => {
         try {
@@ -685,7 +1268,7 @@
               : null;
           if (!opt || !opt.closest || !opt.closest('vce-languages-selector')) return;
           const value = opt.getAttribute('value');
-          if (value) window.__gemBodyPendingLang = value;
+          if (value) getCampaignPageWindow().__gemBodyPendingLang = value;
         } catch (_) {}
       },
       true
@@ -700,17 +1283,20 @@
         if (container.__gemApplyingOverride) {
           return originalSetAttribute('content', value);
         }
-        const lang = window.__gemBodyPendingLang || getSelectedLanguageCode() || null;
+        const lang = getLanguageHintForContentOverride() || null;
         const applied = applyFieldOverridesToHtml(value, lang);
-        if (applied.changed) {
+        const altApplied = applyImageAltOverridesToHtml(applied.html, lang);
+        const nextHtml = altApplied.changed ? altApplied.html : applied.html;
+        const totalApplied = (applied.applied || 0) + (altApplied.applied || 0);
+        if ((applied.changed || altApplied.changed) && nextHtml !== value) {
           console.log(
             GEM_BODY_SYNC_LOG,
             'content-override-flat',
-            `via=${via} lang=${applied.lang || '-'} applied=${applied.applied} beforeLen=${String(value || '').length} afterLen=${applied.html.length}`
+            `via=${via} lang=${applied.lang || altApplied.lang || '-'} applied=${totalApplied} body=${applied.applied || 0} alt=${altApplied.applied || 0} beforeLen=${String(value || '').length} afterLen=${nextHtml.length}`
           );
           container.__gemApplyingOverride = true;
           try {
-            return originalSetAttribute('content', applied.html);
+            return originalSetAttribute('content', nextHtml);
           } finally {
             container.__gemApplyingOverride = false;
           }
@@ -753,49 +1339,91 @@
 
       // Fallback: Emarsys may set content via HTMLElement.prototype.setAttribute.call(...)
       try {
+        let containerMutateTimer = null;
         new MutationObserver(() => {
           if (container.__gemApplyingOverride) return;
-          try {
-            const value = container.getAttribute('content');
-            const lang = window.__gemBodyPendingLang || getSelectedLanguageCode() || null;
-            const applied = applyFieldOverridesToHtml(value, lang);
-            if (!applied.changed) return;
-            console.log(
-              GEM_BODY_SYNC_LOG,
-              'content-override-flat',
-              `via=mutation lang=${applied.lang || '-'} applied=${applied.applied} beforeLen=${String(value || '').length} afterLen=${applied.html.length}`
-            );
-            container.__gemApplyingOverride = true;
+          if (containerMutateTimer) return;
+          const win = rootDoc.defaultView || pageWin;
+          containerMutateTimer = win.setTimeout(() => {
+            containerMutateTimer = null;
+            if (container.__gemApplyingOverride) return;
             try {
-              originalSetAttribute('content', applied.html);
-            } finally {
-              container.__gemApplyingOverride = false;
-            }
-          } catch (_) {}
+              const value = container.getAttribute('content');
+              const lang = getLanguageHintForContentOverride() || null;
+              const applied = applyFieldOverridesToHtml(value, lang);
+              const altApplied = applyImageAltOverridesToHtml(applied.html, lang);
+              const nextHtml = altApplied.changed ? altApplied.html : applied.html;
+              const totalApplied = (applied.applied || 0) + (altApplied.applied || 0);
+              if (!applied.changed && !altApplied.changed) return;
+              if (nextHtml === value) return;
+              console.log(
+                GEM_BODY_SYNC_LOG,
+                'content-override-flat',
+                `via=mutation lang=${applied.lang || altApplied.lang || '-'} applied=${totalApplied} body=${applied.applied || 0} alt=${altApplied.applied || 0} beforeLen=${String(value || '').length} afterLen=${nextHtml.length}`
+              );
+              container.__gemApplyingOverride = true;
+              try {
+                originalSetAttribute('content', nextHtml);
+              } finally {
+                container.__gemApplyingOverride = false;
+              }
+            } catch (_) {}
+          }, 0);
         }).observe(container, { attributes: true, attributeFilter: ['content'] });
       } catch (_) {}
 
       console.log(GEM_BODY_SYNC_LOG, 'content-override-hook: installed on container');
     };
 
+    let hookScanTimer = null;
     const scan = () => {
       try {
-        document.querySelectorAll('vce-iframes-container').forEach(patchContainer);
+        findPreviewContainers(rootDoc).forEach(patchContainer);
       } catch (_) {}
     };
 
+    const scheduleScan = () => {
+      if (hookScanTimer) return;
+      const win = rootDoc.defaultView || pageWin;
+      hookScanTimer = win.setTimeout(() => {
+        hookScanTimer = null;
+        scan();
+      }, 250);
+    };
+
     scan();
-    if (document.body) {
-      new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+    if (rootDoc.body) {
+      new MutationObserver((mutations) => {
+        let interested = false;
+        for (let i = 0; i < mutations.length && !interested; i += 1) {
+          const m = mutations[i];
+          if (m.type !== 'childList') continue;
+          const nodes = [...(m.addedNodes || [])];
+          for (let j = 0; j < nodes.length; j += 1) {
+            const n = nodes[j];
+            if (!n || n.nodeType !== Node.ELEMENT_NODE) continue;
+            const tag = (n.tagName || '').toLowerCase();
+            if (tag === 'vce-iframes-container' || (n.querySelector && n.querySelector('vce-iframes-container'))) {
+              interested = true;
+              break;
+            }
+          }
+        }
+        if (interested) scheduleScan();
+      }).observe(rootDoc.body, { childList: true, subtree: true });
     } else {
-      document.addEventListener('DOMContentLoaded', scan, { once: true });
+      rootDoc.addEventListener('DOMContentLoaded', scan, { once: true });
     }
   }
 
   function extractCampaignFromNode(node) {
     if (!node || typeof node !== 'object') return null;
     try {
-      if (node.contents && typeof node.contents === 'object' && (node.suite_campaign_id != null || node._id != null)) {
+      if (
+        node.contents &&
+        typeof node.contents === 'object' &&
+        (node.suite_campaign_id != null || node._id != null || node.id != null)
+      ) {
         return node;
       }
     } catch (_) {}
@@ -808,7 +1436,47 @@
     return null;
   }
 
+  const CAMPAIGN_MODELS_CACHE_MS = 2000;
+  let campaignModelsCache = null;
+  let campaignModelsCacheAt = 0;
+
+  function invalidateCampaignModelsCache() {
+    campaignModelsCache = null;
+    campaignModelsCacheAt = 0;
+  }
+
+  function findPreviewContainers(rootDoc) {
+    const out = [];
+    try {
+      rootDoc.querySelectorAll('vce-iframes-container').forEach((el) => out.push(el));
+    } catch (_) {}
+    if (out.length) return out;
+    try {
+      return deepQuerySelectorAll(rootDoc, 'vce-iframes-container');
+    } catch (_) {
+      return out;
+    }
+  }
+
+  function queryHostElements(rootDoc, selector) {
+    const out = [];
+    try {
+      rootDoc.querySelectorAll(selector).forEach((el) => out.push(el));
+    } catch (_) {}
+    if (out.length) return out;
+    try {
+      return deepQuerySelectorAll(rootDoc, selector);
+    } catch (_) {
+      return out;
+    }
+  }
+
   function collectCampaignModels() {
+    const now = Date.now();
+    if (campaignModelsCache && now - campaignModelsCacheAt < CAMPAIGN_MODELS_CACHE_MS) {
+      return campaignModelsCache;
+    }
+
     const found = [];
     const seen = new WeakSet();
     const push = (campaign, source) => {
@@ -820,8 +1488,11 @@
       found.push({ campaign, source });
     };
 
+    const pageWin = getCampaignPageWindow();
+    const rootDoc = getRootDocument();
+
     try {
-      const snapshots = window.__gemContentBlocksSnapshots || {};
+      const snapshots = pageWin.__gemContentBlocksSnapshots || {};
       Object.keys(snapshots).forEach((id) => {
         const snap = snapshots[id];
         const campaign = extractCampaignFromNode(snap);
@@ -839,7 +1510,7 @@
     ];
     hostSelectors.forEach((sel) => {
       try {
-        document.querySelectorAll(sel).forEach((el, idx) => {
+        queryHostElements(rootDoc, sel).forEach((el, idx) => {
           const keys = [
             'campaign',
             'campaignData',
@@ -870,19 +1541,20 @@
       } catch (_) {}
     });
 
-    // Shallow scan of window globals for a live campaign model.
     try {
-      Object.keys(window)
+      Object.keys(pageWin)
         .filter((key) => /campaign|emarsys|contentblock|vce|store|state/i.test(key))
         .slice(0, 80)
         .forEach((key) => {
           try {
-            const campaign = extractCampaignFromNode(window[key]);
+            const campaign = extractCampaignFromNode(pageWin[key]);
             if (campaign) push(campaign, `window.${key}`);
           } catch (_) {}
         });
     } catch (_) {}
 
+    campaignModelsCache = found;
+    campaignModelsCacheAt = Date.now();
     return found;
   }
 
@@ -1104,6 +1776,102 @@
       }
     } catch (_) {}
     return { dirty: true, fired, meta: describeEditorMeta(editor) };
+  }
+
+  function handleCommitImageAlt(event, data) {
+    const targets = Array.isArray(data && data.targets) ? data.targets : [];
+    let liveStoreResult = null;
+    try {
+      const pageWin = getCampaignPageWindow();
+      if (typeof pageWin.__gemCommitImageAltsInLiveEditor === 'function') {
+        liveStoreResult = pageWin.__gemCommitImageAltsInLiveEditor(targets);
+      }
+    } catch (e) {
+      liveStoreResult = { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+
+    // ok with changed: 0 means the store already has this ALT. That is success too.
+    const liveStoreOk = !!(liveStoreResult && liveStoreResult.ok);
+
+    const results = [];
+
+    targets.forEach((target, index) => {
+      const info = {
+        index,
+        eEditable: target && target.eEditable != null ? String(target.eEditable) : null,
+        blockId: target && target.blockId ? String(target.blockId) : null,
+        altLen: target && target.alt != null ? String(target.alt).length : 0,
+        elementFound: false,
+        error: null,
+      };
+      let el = null;
+      try {
+        el = resolveElement(target);
+        info.elementFound = !!el;
+        if (el && !liveStoreOk) {
+          try {
+            el.setAttribute('alt', target.alt != null ? String(target.alt) : '');
+          } catch (_) {}
+          try {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch (_) {}
+        }
+      } catch (e) {
+        info.error = e && e.message ? e.message : String(e);
+      }
+      if (!liveStoreOk) {
+        try {
+          info.vce = notifyVcePluginsForImageAlt(target, info.elementFound ? el : null);
+        } catch (e) {
+          info.vceError = e && e.message ? e.message : String(e);
+        }
+      }
+      results.push(info);
+    });
+
+    let modelPatch = null;
+    let remembered = [];
+    try {
+      installPreviewContentOverrideHook();
+      if (!liveStoreOk) {
+        remembered = rememberImageAltOverrides(targets);
+        const lang = resolveCampaignContentLangKey(
+          (collectCampaignModels()[0] || {}).campaign,
+          imageAltTargetLang(targets)
+        );
+        patchCachedSnapshotsForImageAlts(targets, lang);
+        modelPatch = patchLiveCampaignImageAlts(targets);
+      }
+    } catch (e) {
+      modelPatch = { error: e && e.message ? e.message : String(e) };
+    }
+
+    const modelChanged = !!(
+      liveStoreOk ||
+      (modelPatch &&
+        Array.isArray(modelPatch.patches) &&
+        modelPatch.patches.some((p) => (p.results || []).some((r) => r.changed)))
+    );
+
+    console.log(GEM_BODY_SYNC_LOG, 'commit-image-alt:done', {
+      results,
+      liveStoreResult,
+      modelPatch,
+      overridesRemembered: remembered.length,
+    });
+
+    reply(event, {
+      requestId: data.requestId,
+      type: 'commit-image-alt-result',
+      ok:
+        modelChanged ||
+        results.some((r) => r.elementFound) ||
+        (remembered && remembered.length > 0),
+      results,
+      liveStoreResult,
+      modelPatch,
+    });
   }
 
   function handleCommitEditable(event, data) {
@@ -1559,6 +2327,11 @@
 
     if (data.type === 'commit-editable') {
       handleCommitEditable(event, data);
+      return;
+    }
+
+    if (data.type === 'commit-image-alt') {
+      handleCommitImageAlt(event, data);
       return;
     }
 

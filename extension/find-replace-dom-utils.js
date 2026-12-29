@@ -2640,6 +2640,208 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
     });
   }
 
+  function escapeHtmlAttributeValue(value) {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/\u0000/g, '');
+  }
+
+  function setAltOnImgOpenTag(openTag, newAlt) {
+    const tag = String(openTag || '');
+    const escaped = escapeHtmlAttributeValue(newAlt);
+    // Function replacers: ALT text such as "Save $15" must not expand as $1.
+    const altAttr = /(\s)alt\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i;
+    if (altAttr.test(tag)) {
+      return tag.replace(altAttr, (match, space) => `${space}alt="${escaped}"`);
+    }
+    if (/\/\s*>$/.test(tag)) {
+      return tag.replace(/\s*\/\s*>$/, () => ` alt="${escaped}" />`);
+    }
+    return tag.replace(/>$/, () => ` alt="${escaped}">`);
+  }
+
+  function replaceEditableAltInHtmlString(html, eEditable, newAlt, blockId) {
+    const source = String(html || '');
+    const name = String(eEditable || '');
+    if (!source || !name) {
+      return { ok: false, reason: 'missing-args', html: source };
+    }
+
+    const marker = `e-editable="${name}"`;
+    const altMarker = `e-editable='${name}'`;
+    let searchFrom = 0;
+
+    while (searchFrom < source.length) {
+      let markerIdx = source.indexOf(marker, searchFrom);
+      let markerLen = marker.length;
+      if (markerIdx === -1) {
+        markerIdx = source.indexOf(altMarker, searchFrom);
+        markerLen = altMarker.length;
+      }
+      if (markerIdx === -1) break;
+
+      const tagStart = source.lastIndexOf('<', markerIdx);
+      if (tagStart === -1 || tagStart < searchFrom) {
+        searchFrom = markerIdx + markerLen;
+        continue;
+      }
+
+      const tagEnd = source.indexOf('>', markerIdx);
+      if (tagEnd === -1) break;
+
+      const openTag = source.slice(tagStart, tagEnd + 1);
+      if (!/^<\s*img\b/i.test(openTag)) {
+        searchFrom = tagEnd + 1;
+        continue;
+      }
+
+      if (blockId) {
+        const openHasBlock =
+          openTag.indexOf(`e-block-id="${blockId}"`) !== -1 ||
+          openTag.indexOf(`e-block-id='${blockId}'`) !== -1;
+        if (!openHasBlock) {
+          const rest = source.slice(tagEnd + 1);
+          const laterWithBlock =
+            (rest.indexOf(`e-editable="${name}"`) !== -1 ||
+              rest.indexOf(`e-editable='${name}'`) !== -1) &&
+            (rest.indexOf(`e-block-id="${blockId}"`) !== -1 ||
+              rest.indexOf(`e-block-id='${blockId}'`) !== -1);
+          if (laterWithBlock) {
+            searchFrom = tagEnd + 1;
+            continue;
+          }
+        }
+      }
+
+      const prevAltMatch = openTag.match(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const prevAlt = prevAltMatch
+        ? String(prevAltMatch[1] || prevAltMatch[2] || prevAltMatch[3] || '')
+        : '';
+      const nextAlt = newAlt == null ? '' : String(newAlt);
+      if (prevAltMatch && (prevAlt === nextAlt || prevAlt === escapeHtmlAttributeValue(nextAlt))) {
+        return { ok: true, changed: false, html: source, prevAlt, nextAlt };
+      }
+
+      const nextOpenTag = setAltOnImgOpenTag(openTag, nextAlt);
+      const next = source.slice(0, tagStart) + nextOpenTag + source.slice(tagEnd + 1);
+      return { ok: true, changed: true, html: next, prevAlt, nextAlt };
+    }
+
+    return { ok: false, reason: 'no-match', html: source };
+  }
+
+  function syncImageAltToContainer(iframeDoc, img, altText) {
+    const container = resolvePreviewContainerForIframeDoc(iframeDoc);
+    if (!container) {
+      return { ok: false, reason: 'no-container' };
+    }
+
+    let eEditable = null;
+    let blockId = null;
+    try {
+      eEditable = img.getAttribute('e-editable');
+      blockId = resolveLiveEditableBlockId(img);
+    } catch (_) {}
+
+    if (!eEditable) {
+      return { ok: false, reason: 'no-e-editable' };
+    }
+
+    const prev = String(container.getAttribute('content') || '');
+    if (!prev) {
+      return { ok: false, reason: 'empty-content' };
+    }
+
+    const replaced = replaceEditableAltInHtmlString(prev, eEditable, altText, blockId);
+    if (!replaced.ok) {
+      return { ok: false, reason: replaced.reason || 'no-match' };
+    }
+    if (!replaced.changed) {
+      return { ok: true, changed: false, reason: 'already-in-sync' };
+    }
+
+    try {
+      container.__gemApplyingOverride = true;
+      try {
+        container.setAttribute('content', replaced.html);
+      } finally {
+        container.__gemApplyingOverride = false;
+      }
+      container.dispatchEvent(new Event('input', { bubbles: true }));
+      container.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) {
+      return { ok: false, reason: e && e.message ? e.message : 'set-failed' };
+    }
+
+    return { ok: true, changed: true };
+  }
+
+  /**
+   * Save one image's ALT. The live editor store is the primary path (it also marks
+   * the draft dirty). The preview container and focus nudge only run if it fails.
+   * Pass `target` ({ eEditable, blockId, lang }) when `img` may have been re-rendered.
+   */
+  async function persistImageAltChange(iframeDoc, img, altText, options = {}) {
+    if (!iframeDoc || !img) {
+      return { ok: false, reason: 'missing-args' };
+    }
+
+    const { updateIframe = true, domFallback = true, target = null } = options;
+    const alt = altText == null ? '' : String(altText);
+    const eEditable = (target && target.eEditable) || img.getAttribute('e-editable');
+    const blockId = (target && target.blockId) || resolveLiveEditableBlockId(img);
+    const lang = (target && target.lang) || null;
+
+    if (updateIframe) {
+      try {
+        img.setAttribute('alt', alt);
+      } catch (_) {}
+    }
+
+    let bridgeResult = null;
+    try {
+      let campaignWin = window;
+      try {
+        campaignWin = window.top || window;
+      } catch (_) {}
+      bridgeResult = await postMessageToBodySyncBridge(
+        campaignWin,
+        'commit-image-alt',
+        { targets: [{ eEditable, blockId, lang, alt, elementId: img.id || null }] },
+        1200
+      );
+    } catch (e) {
+      bridgeResult = { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+
+    const liveResult = bridgeResult && bridgeResult.liveStoreResult;
+    const liveOk = !!(liveResult && liveResult.ok);
+    let containerResult = { ok: liveOk, changed: false, skipped: true };
+
+    // Skip if the language changed: the container now holds another language's HTML.
+    const currentLang =
+      typeof window.gemGetSelectedLanguageValue === 'function'
+        ? window.gemGetSelectedLanguageValue()
+        : null;
+    const sameLang = !lang || !currentLang || lang === currentLang;
+    if (!liveOk && domFallback && sameLang && img.isConnected) {
+      containerResult = syncImageAltToContainer(iframeDoc, img, alt);
+      try {
+        if (typeof window.gemMarkEmarsysImageAltDirty === 'function') {
+          window.gemMarkEmarsysImageAltDirty(iframeDoc, img, { nudge: true, delayMs: 220 });
+        }
+      } catch (_) {}
+    }
+
+    return {
+      ok: !!(liveOk || containerResult.ok || (bridgeResult && bridgeResult.ok)),
+      liveOk,
+      containerResult,
+      bridgeResult,
+    };
+  }
+
   function getPreviewIframe(selectors = PREVIEW_IFRAME_SELECTORS) {
     for (const selector of selectors) {
       const iframe = document.querySelector(selector);
@@ -2675,6 +2877,9 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
     scanImageAlts,
     markEmailBodyDirty,
     markImageAltsDirty,
+    replaceEditableAltInHtmlString,
+    syncImageAltToContainer,
+    persistImageAltChange,
     syncPreviewContainerContentFromIframeDoc,
     syncTouchedEditablesIntoContainerContent,
     releaseEmarsysEditorSession,
@@ -2684,6 +2889,7 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
     primeEmarsysEditablesInDoc,
     getPreviewIframe,
     getPreviewDocument,
+    resolveLiveEditableBlockId,
     looksLikeHtml,
     sanitizeAllowlistedHtml,
   };

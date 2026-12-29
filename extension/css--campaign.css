@@ -274,6 +274,87 @@ vce-languages-list > div.e-stretch {
     height:auto;
 }
 
+/* Inline image ALT editor (parent page overlay; inline-image-alt-editor.js) */
+.gem-inline-image-alt-editor {
+    position: fixed;
+    z-index: 10050;
+    transform: translateX(-50%);
+    box-sizing: border-box;
+    
+    padding: 0px;
+    border: 0px;
+    box-shadow: rgba(0, 0, 0, 0.55) 0px 10px 30px, rgba(0, 0, 0, 2.79) 0px 2px 3px;
+    background: none;
+    
+    display: inline-block;
+    width: max-content;
+    max-width: calc(620px + 8px);
+    border-radius: 9px;
+    pointer-events: auto;
+}
+
+.gem-inline-image-alt-editor__input-wrap {
+    --gem-inline-alt-input-pad-x: 8px; /* 4px left + 4px right */
+    display: inline-block;
+    vertical-align: top;
+    box-sizing: border-box;
+    padding: 4px;
+    border-radius: 9px;
+    min-width: calc(200px + var(--gem-inline-alt-input-pad-x));
+    max-width: calc(620px + var(--gem-inline-alt-input-pad-x));
+    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--token-box-default-background) 30%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(255 255 255 / 0.1);
+}
+
+.gem-inline-image-alt-editor__width-probe {
+    position: fixed;
+    left: -10000px;
+    top: 0;
+    visibility: hidden;
+    pointer-events: none;
+    white-space: pre;
+    font-size: 18px;
+    line-height: 1.35;
+    box-sizing: border-box;
+    max-width: none;
+}
+
+.gem-inline-image-alt-editor__input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+    line-height: 1.35;
+    box-sizing: border-box;
+    padding-top:16px; padding-bottom: 16px;
+}
+
+.gem-inline-image-alt-editor .gem-inline-image-alt-editor__input.e-input {
+    max-width: 100%;
+    text-overflow: clip;
+    overflow-x: auto;
+    background: color-mix(in srgb, var(--token-box-default-background) 50%, transparent);
+    border:none; 
+    box-shadow: inset 0 0 0 1px rgba(255 255 255 / .2)
+}
+
+.gem-inline-image-alt-editor__validator {
+    margin-top: 6px;
+    margin-bottom: 0;
+}
+
+.gem-inline-image-alt-editor__image-ring {
+    position: fixed;
+    z-index: 10040;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 2px solid rgba(61, 126, 255, 0.85);
+    border-radius: 4px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
 /* Link highlight preview overlays (classes injected into desktop preview iframe by link-highlight-preview.js) */
 .gem-link-highlight-overlay {
     border-radius: 2px;

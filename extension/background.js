@@ -1109,6 +1109,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (action === "gemCheckFocusTab") {
+    const tabId = Number(msg.tabId);
+    if (!Number.isFinite(tabId) || tabId <= 0) {
+      sendResponse({ ok: false, error: "invalid_tab_id" });
+      return true;
+    }
+
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError || !tab) {
+        sendResponse({
+          ok: false,
+          error: (chrome.runtime.lastError && chrome.runtime.lastError.message) || "tab_not_found",
+        });
+        return;
+      }
+      chrome.tabs.update(tabId, { active: true }, () => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        const windowId = tab.windowId;
+        if (windowId == null) {
+          sendResponse({ ok: true, tabId });
+          return;
+        }
+        chrome.windows.update(windowId, { focused: true }, () => {
+          if (chrome.runtime.lastError) {
+            sendResponse({ ok: false, error: chrome.runtime.lastError.message });
+            return;
+          }
+          sendResponse({ ok: true, tabId });
+        });
+      });
+    });
+    return true;
+  }
+
   if (action === "gemCheckRefreshCampaignTab") {
     const senderTabId =
       msg.senderTabId != null

@@ -35,9 +35,31 @@ e-validator-header .e-icon {
   margin-right:0 !important;
 }
 
+/* Text changed since this result; a new check runs once typing pauses. */
+.gem-esl-validator[data-pending] {
+  opacity: 0.5;
+}
+
 .gem-esl-validator[data-state="unavailable"] {
   cursor: pointer;
 }
+
+#gem-inline-image-alt-editor .gem-esl-validator {
+  margin-top: 4px;
+
+  & .e-validator__header {
+    line-height: 16px;
+    display: inline-flex;
+    justify-content: center !important;
+  }
+
+  & .e-validator__title {
+    font-size: 10px !important;
+    flex-grow: inherit;
+  }
+
+}
+
 
 cb-campaign-variables .e-cell-auto:has(> input.variable-value) {
   display: flex;
