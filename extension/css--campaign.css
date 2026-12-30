@@ -303,7 +303,7 @@ vce-languages-list > div.e-stretch {
     min-width: calc(200px + var(--gem-inline-alt-input-pad-x));
     max-width: calc(620px + var(--gem-inline-alt-input-pad-x));
     backdrop-filter: blur(12px);
-    background: color-mix(in srgb, var(--token-box-default-background) 30%, transparent);
+    background: color-mix(in srgb, var(--token-box-default-background) 50%, transparent);
     box-shadow: inset 0 0 0 1px rgba(255 255 255 / 0.1);
 }
 
@@ -333,11 +333,20 @@ vce-languages-list > div.e-stretch {
 
 .gem-inline-image-alt-editor .gem-inline-image-alt-editor__input.e-input {
     max-width: 100%;
-    text-overflow: clip;
-    overflow-x: auto;
-    background: color-mix(in srgb, var(--token-box-default-background) 50%, transparent);
+    /* One line tall until the text wraps at full width, then two; longer text scrolls. */
+    field-sizing: content;
+    border-radius: 9px;
+    padding: 12px 16px;
+    height: auto;
+    min-height: 0;
+    max-height: calc(2lh + 24px); /* 24px = top + bottom padding */
+    resize: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: color-mix(in srgb, var(--token-box-default-background) 60%, transparent);
     border:none; 
-    box-shadow: inset 0 0 0 1px rgba(255 255 255 / .2)
+    box-shadow: inset 0 0 0 1px rgba(255 255 255 / .2);
+    word-break: break-all;
 }
 
 .gem-inline-image-alt-editor__validator {

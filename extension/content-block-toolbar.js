@@ -1006,7 +1006,9 @@ async function pasteBlocksFromClipboard(anchorId, placement) {
     const count = Number(result.count) || stored.blocks.length || 0;
     hideBlockPasteOverlay();
     if (placement === 'replace') {
-      gemCopyToast('Replaced this block with the copied block.');
+      gemCopyToast(count === 1
+        ? 'Replaced this block with the copied block.'
+        : `Replaced this block with ${count} copied blocks.`);
     } else {
       const where = placement === 'below' ? 'below' : 'above';
       const noun = count === 1 ? 'block' : 'blocks';
@@ -1375,9 +1377,7 @@ async function openGemCopyMenu(btn) {
   ];
   if (canPaste) {
     menuItems.push(['paste-above', pasteMenuLabel(count, 'above')]);
-    if (count === 1) {
-      menuItems.push(['paste-replace', 'Paste & Replace This Block']);
-    }
+    menuItems.push(['paste-replace', 'Paste & Replace This Block']);
     menuItems.push(['paste-below', pasteMenuLabel(count, 'below')]);
   }
   const menu = document.createElement('div');
@@ -1756,13 +1756,7 @@ function createEslTokenSpan(doc, name, script) {
     span.style.color = '#fff';
     return span;
   }
-  const encodedTokenContent = JSON.stringify({ script })
-    .replace(/%/g, '%25')
-    .replace(/ /g, '%20')
-    .replace(/\{/g, '%7B')
-    .replace(/\|/g, '%7C')
-    .replace(/\}/g, '%7D')
-    .replace(/"/g, '%22');
+  const encodedTokenContent = encodeURI(JSON.stringify({ script }));
   const span = doc.createElement('span');
   span.setAttribute('e-token', 'cust_esl');
   span.setAttribute('token-template', '%22%3C%25=%20script%20%25%3E%22');

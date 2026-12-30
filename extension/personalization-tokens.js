@@ -13,20 +13,9 @@ console.log('[Gem] personalization-tokens.js loaded');
   let sessionUseCaseMap = null;
   let sessionFetchPromise = null;
 
+  // encodeURI matches Emarsys: TinyMCE would save a raw ’ or é as an HTML entity.
   function escapeHtmlAttribute(value) {
-    return String(value)
-      .replace(/%/g, '%25')
-      .replace(/&/g, '&amp;')
-      .replace(/ /g, '%20')
-      .replace(/\{/g, '%7B')
-      .replace(/\|/g, '%7C')
-      .replace(/\}/g, '%7D')
-      .replace(/\\/g, '%5C')
-      .replace(/\[/g, '%5B')
-      .replace(/\]/g, '%5D')
-      .replace(/</g, '%3C')
-      .replace(/>/g, '%3E')
-      .replace(/"/g, '%22');
+    return encodeURI(String(value)).replace(/&/g, '&amp;');
   }
 
   function getSessionId() {

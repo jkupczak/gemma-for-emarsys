@@ -582,19 +582,10 @@
     });
   }
 
+  // Encode like Emarsys does. A raw ’ or é would be saved by TinyMCE as &rsquo; / &eacute;,
+  // and Emarsys reads the saved attribute without decoding entities.
   function encodeCustEslTokenContentJson(json) {
-    return String(json)
-      .replace(/%/g, '%25')
-      .replace(/ /g, '%20')
-      .replace(/\{/g, '%7B')
-      .replace(/\|/g, '%7C')
-      .replace(/\}/g, '%7D')
-      .replace(/\\/g, '%5C')
-      .replace(/\[/g, '%5B')
-      .replace(/\]/g, '%5D')
-      .replace(/</g, '%3C')
-      .replace(/>/g, '%3E')
-      .replace(/"/g, '%22');
+    return encodeURI(String(json));
   }
 
   function buildCustEslTokenContentAttribute(script) {

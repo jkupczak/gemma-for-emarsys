@@ -4,6 +4,10 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
   'use strict';
 
   const DESKTOP_IFRAME_SELECTOR = 'iframe.e-contentblocks-preview__iframe-desktop';
+  const TOKEN_MENU_OPEN_SELECTOR = '.gem-snippet-context-menu--open';
+  // The token menu, plus the row menu and shortcut picker it opens.
+  const TOKEN_MENU_PARTS_SELECTOR =
+    '.gem-snippet-context-menu, .gem-overflow-menu--floating, .gem-shortcut-picker';
   const IMAGE_PROPS_BTN_SELECTOR = 'button[image-toolbar-button="image-properties-plugin"]';
   const POLL_IDLE_MS = 220;
   const POLL_ACTIVE_MS = 120;
@@ -19,6 +23,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
   let eslSession = null;
   let iframeListeners = new WeakMap();
   let pointerInsideOverlay = false;
+  let refocusAfterTokenMenu = false;
   // Image whose editor was just closed. Stays closed until it is clicked again.
   let dismissedIdentity = null;
   let lastImagePointer = { identity: null, at: 0 };
@@ -93,42 +98,25 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     return `${blockId}:${e}`;
   }
 
+  // On click, Emarsys stamps the image's ids onto its image toolbar buttons. Use those
+  // rather than the selection borders: hovering a block adds a border of its own.
   function resolveSelectedEditableImage(doc) {
     if (!doc || !isImageToolbarAvailable()) return null;
+    const btn = document.querySelector(IMAGE_PROPS_BTN_SELECTOR);
+    const editableId = btn.getAttribute('editable-id');
+    const blockId = btn.getAttribute('block-id');
+    if (!editableId) return null;
 
-    try {
-      const ae = doc.activeElement;
-      if (ae && ae.tagName === 'IMG' && ae.hasAttribute('e-editable')) return ae;
-    } catch (_) {}
+    const matches = Array.from(doc.querySelectorAll('img[e-editable]')).filter(
+      (img) =>
+        img.getAttribute('e-editable') === editableId &&
+        (!blockId || img.getAttribute('e-block-id') === blockId)
+    );
+    return matches.length === 1 ? matches[0] : null;
+  }
 
-    const borderers = doc.querySelectorAll('e-vce-borderer[highlight="true"]');
-    for (const borderer of borderers) {
-      try {
-        const rect = borderer.getBoundingClientRect();
-        if (!rect.width && !rect.height) continue;
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const stack = doc.elementsFromPoint(cx, cy);
-        for (const el of stack) {
-          if (el.tagName === 'IMG' && el.hasAttribute('e-editable')) return el;
-        }
-      } catch (_) {}
-    }
-
-    try {
-      const bordererEl = doc.querySelector('e-vce-borderer-element');
-      if (bordererEl) {
-        const rect = bordererEl.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const stack = doc.elementsFromPoint(cx, cy);
-        for (const el of stack) {
-          if (el.tagName === 'IMG' && el.hasAttribute('e-editable')) return el;
-        }
-      }
-    } catch (_) {}
-
-    return null;
+  function joinLines(text) {
+    return String(text == null ? '' : text).replace(/\s*[\r\n]+\s*/g, ' ');
   }
 
   function ensureUi() {
@@ -142,7 +130,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     ui.setAttribute('aria-label', 'Image alternative text');
     ui.innerHTML =
       '<div class="gem-inline-image-alt-editor__input-wrap">' +
-        '<input type="text" class="gem-inline-image-alt-editor__input e-input" autocomplete="off" spellcheck="true" />' +
+        '<textarea rows="1" class="gem-inline-image-alt-editor__input e-input" autocomplete="off" spellcheck="true"></textarea>' +
       '</div>' +
       '<div class="gem-inline-image-alt-editor__validator e-field" data-gem-inline-alt-validator hidden></div>';
 
@@ -156,13 +144,31 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     const input = ui.querySelector('.gem-inline-image-alt-editor__input');
     input.placeholder = '(no alt text)';
 
+    // The field wraps, but ALT is one line. execCommand keeps the paste undoable.
+    input.addEventListener('paste', (event) => {
+      const text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+      if (!/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      document.execCommand('insertText', false, joinLines(text).trim());
+    });
+
     input.addEventListener('input', () => {
       if (!session) return;
+      // Line breaks can still arrive another way, such as dropped text.
+      if (input.value.includes('\n')) {
+        const caret = joinLines(input.value.slice(0, input.selectionEnd)).length;
+        input.value = joinLines(input.value);
+        input.setSelectionRange(caret, caret);
+      }
       setPendingAlt(input.value);
     });
 
     input.addEventListener('blur', () => {
       if (!session || pointerInsideOverlay) return;
+      if (isTokenMenuOpen()) {
+        refocusAfterTokenMenu = true;
+        return;
+      }
       const active = session;
       setTimeout(() => {
         // Switching windows or tabs blurs the input but leaves it active: keep editing.
@@ -495,6 +501,10 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     return !!(input && document.activeElement === input);
   }
 
+  function isTokenMenuOpen() {
+    return !!document.querySelector(TOKEN_MENU_OPEN_SELECTOR);
+  }
+
   function focusInlineAltInput() {
     const input = ui && ui.querySelector('.gem-inline-image-alt-editor__input');
     if (!input || !session || isOurInputFocused()) return;
@@ -579,7 +589,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
   function applyPastedPlainText(text) {
     if (!session) return;
     // ALT is one line. Nothing to paste (e.g. a copied image) must not wipe the current text.
-    const normalized = String(text == null ? '' : text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    const normalized = joinLines(text).trim();
     if (!normalized) return;
     setPendingAlt(normalized);
     focusInlineAltInput();
@@ -618,7 +628,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
   }
 
   function handleParentPaste(event) {
-    if (!session || isOurInputFocused()) return;
+    if (!session || isOurInputFocused() || isTokenMenuOpen()) return;
     if (!isPreviewFocusContext() && document.activeElement !== getDesktopPreviewIframe()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -626,7 +636,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
   }
 
   function handleParentKeyDownForPaste(event) {
-    if (!session || isOurInputFocused()) return;
+    if (!session || isOurInputFocused() || isTokenMenuOpen()) return;
     if (!event.metaKey && !event.ctrlKey) return;
     if (event.key !== 'v' && event.key !== 'V') return;
     if (event.shiftKey) return;
@@ -736,6 +746,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     if (!active) return;
 
     session = null;
+    refocusAfterTokenMenu = false;
 
     const justClickedImage =
       lastImagePointer.identity === active.identity && Date.now() - lastImagePointer.at < 300;
@@ -828,6 +839,7 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
     }
 
     if (iframe && target === iframe) return;
+    if (isTokenMenuOpen() && target && target.closest && target.closest(TOKEN_MENU_PARTS_SELECTOR)) return;
 
     queueEndSession({ commit: true, reason: 'click-outside' });
   }
@@ -862,6 +874,11 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
           if (!altWasModified()) queueEndSession({ commit: false, reason: 'image-gone' });
           return;
         }
+      }
+
+      if (session && refocusAfterTokenMenu && !isTokenMenuOpen()) {
+        refocusAfterTokenMenu = false;
+        focusInlineAltInput();
       }
 
       // Same listener every time, so repeat calls are no-ops unless the preview reloaded.
@@ -914,6 +931,14 @@ console.log('[Gem] inline-image-alt-editor.js loaded');
 
   window.gemInlineImageAltSessionActive = function gemInlineImageAltSessionActive() {
     return !!session;
+  };
+
+  // Right after an image click, focus is still in the preview but typing already goes to
+  // the ALT field. Lets token shortcuts target it too. Returns true if the field got focus.
+  window.gemFocusInlineImageAlt = function gemFocusInlineImageAlt() {
+    if (!session || isOurInputFocused() || !isPreviewFocusContext()) return false;
+    focusInlineAltInput();
+    return isOurInputFocused();
   };
 
   // For Save: resolves once pending ALT text is in the editor, or null if there is none.

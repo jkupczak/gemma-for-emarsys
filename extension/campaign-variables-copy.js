@@ -44,7 +44,7 @@
   let scanFlushQueued = false;
   let tabActivePasteTimer = 0;
   const ROW_MENU_OPEN_CLASS = 'gem-campaign-var-row-menu-open';
-  const PANEL_STYLE_ID = 'gem-campaign-var-copy-panel-style-v6';
+  const PANEL_STYLE_ID = 'gem-campaign-var-copy-panel-style-v7';
   /** @type {Set<Element>} */
   let pendingScanPanels = new Set();
   let toolsEnabled = true;
@@ -177,20 +177,9 @@
       `.${ROW_MARK_CLASS} .gem-campaign-var-overflow-slot .${OVERFLOW_BTN_CLASS}:hover,`,
       `.${ROW_MARK_CLASS}:focus-within .gem-campaign-var-overflow-slot .${OVERFLOW_BTN_CLASS}:hover{`,
       'background:var(--token-background-strong,rgba(0,0,0,.06));}',
-      `.${PASTE_ROW_CLASS}{display:flex;align-items:center;padding:8px 12px 10px;box-sizing:border-box;`,
-      'border-bottom:1px solid var(--token-border-default,rgba(0,0,0,.08));}',
-      `.gem-campaign-var-paste-cluster{box-shadow:0 0 0 1px var(--token-border-default);border-radius:9px;padding:2px;`,
-      'display:inline-flex;align-items:stretch;gap:0;max-width:100%;width:max-content;}',
-      `.gem-campaign-var-paste-cluster .gem-campaign-var-paste-hint{display:flex;flex-direction:column;justify-content:center;`,
-      'gap: 0;font-size: 11px;padding: 0 10px;line-height:1.3;color:var(--token-font-muted,#6b7280);',
-      'min-width:0;flex:1 1 auto;}',
-      `.gem-campaign-var-paste-cluster .${PASTE_HINT_NAME_CLASS}{font-weight:600;color:var(--token-font-default,#1f2937);`,
-      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
-      `.gem-campaign-var-paste-cluster .${PASTE_HINT_LANG_CLASS}{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}`,
-      `.gem-campaign-var-paste-cluster .gem-campaign-var-paste-btn{margin:0;flex:0 0 auto;align-self:stretch;`,
-      'border-radius:7px;white-space:nowrap;}',
-      `.gem-campaign-var-paste-cluster .gem-campaign-var-undo-btn{margin:0 0 0 2px;flex:0 0 auto;align-self:stretch;`,
-      'border-radius:7px;white-space:nowrap;}',
+      `.e-section__header.gem-campaign-var-header{display:flex;align-items:center;}`,
+      `.gem-campaign-var-undo-host{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;padding-left:12px;}`,
+      `.e-section__actions .gem-campaign-var-undo-btn,.gem-campaign-var-undo-host .gem-campaign-var-undo-btn{margin:0;flex:0 0 auto;white-space:nowrap;}`,
     ].join('');
   }
 
@@ -226,11 +215,13 @@
 
   function ensurePanelStyles(root) {
     if (!root || typeof root.querySelector !== 'function') return;
-    if (root.querySelector(`#${PANEL_STYLE_ID}`)) return;
-    const style = document.createElement('style');
-    style.id = PANEL_STYLE_ID;
+    let style = root.querySelector(`#${PANEL_STYLE_ID}`);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = PANEL_STYLE_ID;
+      root.appendChild(style);
+    }
     style.textContent = panelOverflowStyleText();
-    root.appendChild(style);
   }
 
   function ensureStyles() {
@@ -1481,57 +1472,49 @@
     return header.parentElement || null;
   }
 
-  function getOrCreatePasteRow(root, header) {
+  function removePasteRow(header) {
     const section = campaignVariablesSectionFromHeader(header);
-    if (!section) return null;
+    if (!section) return;
     let row = null;
     try {
       row = section.querySelector(`:scope > .${PASTE_ROW_CLASS}`);
     } catch (_) {
       row = section.querySelector(`.${PASTE_ROW_CLASS}`);
     }
-    if (!row) {
-      row = document.createElement('div');
-      row.className = PASTE_ROW_CLASS;
-      let content = null;
-      try {
-        content = section.querySelector(':scope > .e-section__content');
-      } catch (_) {
-        content = section.querySelector('.e-section__content');
-      }
-      if (content) section.insertBefore(row, content);
-      else if (header.nextSibling) section.insertBefore(row, header.nextSibling);
-      else section.appendChild(row);
-    } else if (header.nextSibling !== row) {
-      let content = null;
-      try {
-        content = section.querySelector(':scope > .e-section__content');
-      } catch (_) {
-        content = section.querySelector('.e-section__content');
-      }
-      if (content) section.insertBefore(row, content);
-      else section.insertBefore(row, header.nextSibling);
+    if (row) row.remove();
+  }
+
+  function getOrCreateHeaderUndoHost(header) {
+    if (!header) return null;
+    header.classList.add('gem-campaign-var-header');
+    const actions = header.querySelector('.e-section__actions');
+    if (actions) {
+      header.querySelectorAll('.gem-campaign-var-undo-host').forEach((el) => {
+        const btn = el.querySelector(`#${UNDO_BTN_ID}, .gem-campaign-var-undo-btn`);
+        if (btn) actions.appendChild(btn);
+        el.remove();
+      });
+      return actions;
     }
-    return row;
+    let host = header.querySelector('.gem-campaign-var-undo-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'gem-campaign-var-undo-host';
+      header.appendChild(host);
+    } else if (host.parentElement !== header || header.lastElementChild !== host) {
+      header.appendChild(host);
+    }
+    return host;
   }
 
   function removePasteUi(root, header) {
-    const section = campaignVariablesSectionFromHeader(header);
-    if (section) {
-      let row = null;
-      try {
-        row = section.querySelector(`:scope > .${PASTE_ROW_CLASS}`);
-      } catch (_) {
-        row = section.querySelector(`.${PASTE_ROW_CLASS}`);
-      }
-      if (row) {
-        removePasteClusterArtifacts(row);
-        if (!row.childElementCount) row.remove();
-      }
-    }
+    removePasteRow(header);
     if (header) {
+      header.querySelectorAll('.gem-campaign-var-undo-host').forEach((el) => el.remove());
       const actions = header.querySelector('.e-section__actions');
       if (actions) removePasteClusterArtifacts(actions);
+      removePasteClusterArtifacts(header);
+      header.classList.remove('gem-campaign-var-header');
     }
     if (root) removePasteClusterArtifacts(root);
   }
@@ -1560,61 +1543,42 @@
         !template.campaignId ||
         String(undoStored.campaignId || '') === String(template.campaignId || ''));
 
+    removePasteRow(header);
+
     if (!showUndo) {
       removePasteUi(root, header);
       return;
     }
 
-    const pasteRow = getOrCreatePasteRow(root, header);
-    if (!pasteRow) return;
+    const host = getOrCreateHeaderUndoHost(header);
+    if (!host) return;
 
-    const clusters = pasteRow.querySelectorAll(`.${PASTE_CLUSTER_CLASS}`);
-    clusters.forEach((el, index) => {
-      if (index > 0) el.remove();
-    });
-    const headerActions = header.querySelector('.e-section__actions');
-    if (headerActions) removePasteClusterArtifacts(headerActions);
-
-    let cluster = pasteRow.querySelector(`.${PASTE_CLUSTER_CLASS}`);
-    if (!cluster) {
-      cluster = document.createElement('div');
-      cluster.className = PASTE_CLUSTER_CLASS;
-      pasteRow.appendChild(cluster);
-    }
-
-    cluster.querySelectorAll(
-      `.${PASTE_HINT_CLASS}, #${PASTE_BTN_ID}, .gem-campaign-var-paste-btn`
+    root.querySelectorAll(
+      `.${PASTE_CLUSTER_CLASS}, #${PASTE_BTN_ID}, .gem-campaign-var-paste-btn`
     ).forEach((el) => el.remove());
 
-    let undoBtn = null;
-    if (showUndo) {
-      undoBtn = dedupeUndoButtons(cluster);
-      if (!undoBtn) {
-        undoBtn = document.createElement('button');
-        undoBtn.id = UNDO_BTN_ID;
-        undoBtn.type = 'button';
-        undoBtn.className = 'e-btn gem-campaign-var-undo-btn';
-        undoBtn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          void runUndo();
-        });
-        cluster.appendChild(undoBtn);
-      } else {
-        undoBtn.className = 'e-btn gem-campaign-var-undo-btn';
-        if (undoBtn.parentElement !== cluster) cluster.appendChild(undoBtn);
-      }
-      const undoFriendly = undoDisplayName(undoStored);
-      const undoActionLabel = undoStored.action === 'apply-all' ? 'Set all languages to this value' : 'Paste';
-      undoBtn.textContent = 'Undo';
-      undoBtn.title = `Undo ${undoActionLabel} for “${undoFriendly}”`;
-      undoBtn.setAttribute('aria-label', `Undo ${undoActionLabel} for ${undoFriendly}`);
-      dedupeUndoButtons(cluster);
-    } else {
-      cluster.querySelectorAll(`#${UNDO_BTN_ID}, .gem-campaign-var-undo-btn`).forEach((el) => el.remove());
+    let undoBtn = dedupeUndoButtons(root);
+    if (!undoBtn) {
+      undoBtn = document.createElement('button');
+      undoBtn.id = UNDO_BTN_ID;
+      undoBtn.type = 'button';
+      undoBtn.className = 'e-btn gem-campaign-var-undo-btn';
+      undoBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void runUndo();
+      });
     }
+    undoBtn.className = 'e-btn gem-campaign-var-undo-btn';
+    if (undoBtn.parentElement !== host) host.appendChild(undoBtn);
 
-    if (undoBtn) cluster.appendChild(undoBtn);
+    const undoFriendly = undoDisplayName(undoStored);
+    const undoActionLabel = undoStored.action === 'apply-all' ? 'Set all languages to this value' : 'Paste';
+    undoBtn.textContent = 'Undo';
+    undoBtn.title = `Undo ${undoActionLabel} for “${undoFriendly}”`;
+    undoBtn.setAttribute('aria-label', `Undo ${undoActionLabel} for ${undoFriendly}`);
+    undoBtn = dedupeUndoButtons(root);
+    if (undoBtn && undoBtn.parentElement !== host) host.appendChild(undoBtn);
   }
 
   function isOverflowMenuAnchor(target) {

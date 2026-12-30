@@ -4,10 +4,12 @@ console.log('[Gem] find-replace-panel.js loaded');
   'use strict';
 
   const dom = () => window.gemFindReplaceDom;
+  const backpack = () => window.gemFindReplaceBackpack;
   const TAB_ID = 'gem-find-replace-tab';
   const PANEL_TAG = 'gem-find-replace';
   const STORAGE_KEY = 'gemFindReplacePresets';
   const SESSION_STATE_KEY = 'gemFindReplacePanelStateV2';
+  const PREFS_KEY = 'gemFindReplacePanelPrefs';
   const MAX_DISPLAY_LOCATIONS = 40;
 
   const FIND_REPLACE_ICON_SVG =
@@ -20,17 +22,25 @@ console.log('[Gem] find-replace-panel.js loaded');
     alt: 'image ALT text',
   };
 
-  const SCOPE_UNAVAILABLE = {
-    subject: 'Subject line field not found.',
-    preview: 'Preview text field not found.',
-    body: 'Email body — preview not loaded.',
-    alt: 'Image ALT text — preview not loaded.',
-  };
-
   let savedPresets = [];
   let loadedPresetId = null;
   let lastMatchResults = null;
   let pendingReplacePlan = null;
+  // Fields changed by the last replace, for the Undo button.
+  let lastReplacement = null;
+  // Languages in the open email. `ticked` stays null until the user changes a tick, so the
+  // panel keeps following the open language.
+  let languageState = { locales: [], selected: null, currentOnly: false, ticked: null };
+  let scanRun = 0;
+  let panelMode = 'text';
+  // Remembered between emails: Text or Tokens, Search in, All languages, and the last replacement token.
+  let panelPrefs = { mode: 'text', scopes: null, allLanguages: false, lastUsedToken: '' };
+  let panelPrefsLoaded = false;
+  const emptyTokenState = () => ({
+    found: [], picked: new Set(), snippets: [], persTokens: [], choice: '', replaceWith: 'token', listRun: 0,
+  });
+  let tokenState = emptyTokenState();
+  let stopLanguageWatch = null;
   let persistPanelStateTimer = null;
   let globalTabHandlerBound = false;
   let panelHandlersBound = false;
@@ -44,118 +54,8 @@ console.log('[Gem] find-replace-panel.js loaded');
     } catch (_) {}
   }
 
-  function frWarn(...args) {
-    try {
-      console.warn(FR_LOG, ...args);
-    } catch (_) {}
-  }
-
-  function frSnippet(value, max = 120) {
-    const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-    if (text.length <= max) return text;
-    return `${text.slice(0, max)}…`;
-  }
-
-  function frHash(value) {
-    const text = String(value ?? '');
-    let hash = 0;
-    for (let i = 0; i < text.length; i += 1) {
-      hash = (hash * 31 + text.charCodeAt(i)) | 0;
-    }
-    return `${text.length}:${(hash >>> 0).toString(16)}`;
-  }
-
-  function frDescribeNode(node) {
-    if (!node) return 'null';
-    try {
-      const tag = (node.tagName || node.nodeName || '?').toLowerCase();
-      const id = node.id ? `#${node.id}` : '';
-      const editable = node.getAttribute?.('contenteditable') === 'true' ? '[contenteditable]' : '';
-      const eEditable = node.hasAttribute?.('e-editable')
-        ? `[e-editable=${node.getAttribute('e-editable') || ''}]`
-        : '';
-      return `<${tag}${id}${editable}${eEditable}>`;
-    } catch (e) {
-      return `describe-error: ${e.message}`;
-    }
-  }
-
-  function captureFindReplaceSnapshot(label) {
-    const subjectInput = document.querySelector(
-      'cb-personalizable-input-with-context#subject-line-input'
-    );
-    const previewTextarea = document.querySelector('cb-preheader textarea');
-    const previewDoc = getPreviewDocument();
-    const container = document.querySelector('vce-iframes-container');
-    const selectedLang =
-      typeof window.gemGetSelectedLanguageValue === 'function'
-        ? window.gemGetSelectedLanguageValue()
-        : null;
-
-    let subjectText = '';
-    let previewText = '';
-    let bodyText = '';
-    let bodyHtmlLen = 0;
-    let editableCount = 0;
-    let containerContent = '';
-
-    try {
-      subjectText = subjectInput ? getSubjectLineText(subjectInput) : '';
-    } catch (_) {}
-    try {
-      previewText = previewTextarea ? String(previewTextarea.value || '') : '';
-    } catch (_) {}
-    try {
-      if (previewDoc) {
-        bodyText = String(previewDoc.body?.textContent || '');
-        bodyHtmlLen = String(previewDoc.body?.innerHTML || '').length;
-        editableCount = previewDoc.querySelectorAll(
-          '[contenteditable="true"], [e-editable]'
-        ).length;
-      }
-    } catch (_) {}
-    try {
-      containerContent = container ? String(container.getAttribute('content') || '') : '';
-    } catch (_) {}
-
-    const snapshot = {
-      label,
-      selectedLang,
-      subject: {
-        present: !!subjectInput,
-        hash: frHash(subjectText),
-        snippet: frSnippet(subjectText),
-      },
-      preview: {
-        present: !!previewTextarea,
-        hash: frHash(previewText),
-        snippet: frSnippet(previewText),
-      },
-      body: {
-        previewDocPresent: !!previewDoc,
-        editableCount,
-        textHash: frHash(bodyText),
-        htmlLen: bodyHtmlLen,
-        textSnippet: frSnippet(bodyText),
-      },
-      containerContent: {
-        present: !!container,
-        hash: frHash(containerContent),
-        len: containerContent.length,
-        snippet: frSnippet(containerContent),
-      },
-      dirtyHelpers: {
-        markTextControl: typeof window.gemMarkEmarsysTextControlDirty === 'function',
-        markDraftDirty: typeof window.gemMarkEmarsysDraftDirty === 'function',
-        nudgeFocus: typeof window.gemNudgeEmarsysDirtyDetectionViaFocus === 'function',
-        markEmailBodyDirty: typeof dom()?.markEmailBodyDirty === 'function',
-        syncPreviewContainer:
-          typeof dom()?.syncPreviewContainerContentFromIframeDoc === 'function',
-      },
-    };
-
-    frLog('snapshot:', snapshot);
-    return snapshot;
+  function showToast(message, type, duration = 3000) {
+    window.gemShowToast && window.gemShowToast(message, { type, duration });
   }
 
   function escapeHtml(str) {
@@ -214,19 +114,10 @@ console.log('[Gem] find-replace-panel.js loaded');
         body: Number(counts.body) || 0,
         alt: Number(counts.alt) || 0,
       },
-      availability: normalizeAvailability(raw.availability),
+      languageCounts: Array.isArray(raw.languageCounts) ? raw.languageCounts : [],
       locations: Array.isArray(raw.locations) ? raw.locations.slice(0, MAX_DISPLAY_LOCATIONS) : [],
+      hiddenLocationCount: Number(raw.hiddenLocationCount) || 0,
       scopes: normalizeScopes(raw.scopes),
-    };
-  }
-
-  function normalizeAvailability(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    return {
-      subject: src.subject || 'ok',
-      preview: src.preview || 'ok',
-      body: src.body || 'ok',
-      alt: src.alt || 'ok',
     };
   }
 
@@ -238,7 +129,6 @@ console.log('[Gem] find-replace-panel.js loaded');
       isRegex: !!raw.isRegex,
       matchCase: !!raw.matchCase,
       wholeWord: !!raw.wholeWord,
-      scopes: normalizeScopes(raw.scopes),
       loadedPresetId: raw.loadedPresetId ? String(raw.loadedPresetId) : null,
       matchResults: normalizeMatchResultsSnapshot(raw.matchResults),
     };
@@ -264,9 +154,9 @@ console.log('[Gem] find-replace-panel.js loaded');
       isRegex: state.isRegex,
       matchCase: state.matchCase,
       wholeWord: state.wholeWord,
-      scopes: normalizeScopes(state.scopes),
       loadedPresetId: loadedPresetId || null,
-      matchResults: lastMatchResults,
+      // Token searches are not restored, so neither are their results.
+      matchResults: panelMode === 'text' ? lastMatchResults : null,
     };
   }
 
@@ -304,7 +194,7 @@ console.log('[Gem] find-replace-panel.js loaded');
         isRegex: stored.isRegex,
         matchCase: stored.matchCase,
         wholeWord: stored.wholeWord,
-        scopes: stored.scopes,
+        scopes: panelPrefs.scopes || defaultScopes(),
       },
       stored.loadedPresetId
     );
@@ -316,10 +206,6 @@ console.log('[Gem] find-replace-panel.js loaded');
 
   function generatePresetId() {
     return `fr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-
-  function getPreviewDocument() {
-    return dom()?.getPreviewDocument?.() || null;
   }
 
   function hideNonRouterOutletChildren(navContent) {
@@ -379,6 +265,11 @@ console.log('[Gem] find-replace-panel.js loaded');
       <div class="e-section__title">Gemma Find and Replace <sup>BETA</sup></div>
     </div>
     <div class="e-section__content">
+      <div class="gem-find-replace-options gem-find-replace-modes e-margin-bottom-s" role="group" aria-label="What to find">
+        <button type="button" class="gem-find-replace-option-toggle gem-find-replace-option-toggle--active" data-mode="text" aria-pressed="true"><span class="gem-find-replace-option-label">Text</span></button>
+        <button type="button" class="gem-find-replace-option-toggle" data-mode="tokens" aria-pressed="false"><span class="gem-find-replace-option-label">Tokens</span></button>
+      </div>
+      <div data-mode-only="text">
       <div class="gem-find-replace-field e-margin-bottom-s">
         <label class="gem-find-replace-label" for="gem-find-replace-find">Find</label>
         <div class="gem-settings-input-wrap">
@@ -403,13 +294,38 @@ console.log('[Gem] find-replace-panel.js loaded');
         <label class="gem-find-replace-label" for="gem-find-replace-replace">Replace with</label>
         <input id="gem-find-replace-replace" class="e-input gem-find-replace-replace" type="text" autocomplete="off" spellcheck="false" />
       </div>
+      </div>
+      <div data-mode-only="tokens" hidden>
+        <div class="gem-find-replace-field e-margin-bottom-s">
+          <div class="gem-find-replace-label gem-find-replace-token-title">
+            <span>Find tokens used in this email</span>
+            <button type="button" class="gem-find-replace-link" data-role="refreshTokens">Refresh</button>
+          </div>
+          <div class="gem-find-replace-token-list" data-role="tokenList"></div>
+        </div>
+        <div class="gem-find-replace-field e-margin-bottom-s">
+          <div class="gem-find-replace-label">Replace with</div>
+          <div class="gem-find-replace-options gem-find-replace-modes" role="group" aria-label="Replace with">
+            <button type="button" class="gem-find-replace-option-toggle gem-find-replace-option-toggle--active" data-replace-with="token" aria-pressed="true"><span class="gem-find-replace-option-label">Another token</span></button>
+            <button type="button" class="gem-find-replace-option-toggle" data-replace-with="text" aria-pressed="false"><span class="gem-find-replace-option-label">Plain text</span></button>
+          </div>
+          <div data-replace-only="token">
+            <input class="e-input gem-find-replace-token-filter" data-role="tokenFilter" type="text" autocomplete="off" spellcheck="false" placeholder="Filter snippets and tokens" aria-label="Filter snippets and tokens" />
+            <select class="gem-find-replace-token-choice" data-role="tokenChoice" size="7" aria-label="Replacement token"></select>
+          </div>
+          <div data-replace-only="text" hidden>
+            <input class="e-input gem-find-replace-token-filter" data-role="tokenText" type="text" autocomplete="off" spellcheck="false" placeholder="Leave empty to remove the token" aria-label="Replacement text" />
+          </div>
+        </div>
+      </div>
       <fieldset class="gem-find-replace-scopes e-margin-bottom-s">
         <legend class="gem-find-replace-label">Search in</legend>
         <label class="gem-find-replace-scope"><input type="checkbox" data-scope="subject" checked /> Subject Line</label>
-        <label class="gem-find-replace-scope"><input type="checkbox" data-scope="preview" checked /> Preview Text</label>
+        <label class="gem-find-replace-scope" data-mode-only="text"><input type="checkbox" data-scope="preview" checked /> Preview Text</label>
         <label class="gem-find-replace-scope"><input type="checkbox" data-scope="body" checked /> Email Body</label>
         <label class="gem-find-replace-scope"><input type="checkbox" data-scope="alt" checked /> Image ALT Text</label>
       </fieldset>
+      <fieldset class="gem-find-replace-scopes gem-find-replace-languages e-margin-bottom-s" data-role="languages" hidden></fieldset>
       <button type="button" class="e-btn gem-find-replace-find-matches" data-role="findMatchesBtn" disabled>Find Matches</button>
       <div class="gem-find-replace-match-results" data-role="matchResults" hidden></div>
       <button type="button" class="e-btn e-btn-primary gem-find-replace-apply e-margin-top-s" data-role="applyBtn" disabled>Gemma Find and Replace</button>
@@ -421,11 +337,12 @@ console.log('[Gem] find-replace-panel.js loaded');
           <button type="button" class="e-btn gem-find-replace-cancel-replace" data-role="cancelReplaceBtn">Cancel</button>
         </div>
       </div>
+      <button type="button" class="e-btn gem-find-replace-undo e-margin-top-s" data-role="undoBtn" hidden></button>
       <div class="gem-find-replace-actions e-margin-top-s">
-        <button type="button" class="e-btn gem-find-replace-save" data-role="saveBtn">Save</button>
+        <button type="button" class="e-btn gem-find-replace-save" data-role="saveBtn" data-mode-only="text">Save</button>
         <button type="button" class="e-btn gem-find-replace-clear" data-role="clearBtn">Clear</button>
       </div>
-      <div class="gem-find-replace-saved-section e-margin-top-m">
+      <div class="gem-find-replace-saved-section e-margin-top-m" data-mode-only="text">
         <div class="gem-find-replace-label gem-find-replace-saved-title">Saved</div>
         <div class="gem-find-replace-saved-list" data-role="savedList">
           <div class="gem-find-replace-saved-empty">No saved find and replace presets yet.</div>
@@ -452,6 +369,12 @@ console.log('[Gem] find-replace-panel.js loaded');
       matchCaseToggle: panel.querySelector('[data-role="matchCaseToggle"]'),
       wholeWordToggle: panel.querySelector('[data-role="wholeWordToggle"]'),
       scopeInputs: panel.querySelectorAll('[data-scope]'),
+      tokenList: panel.querySelector('[data-role="tokenList"]'),
+      tokenFilter: panel.querySelector('[data-role="tokenFilter"]'),
+      tokenChoice: panel.querySelector('[data-role="tokenChoice"]'),
+      tokenText: panel.querySelector('[data-role="tokenText"]'),
+      languages: panel.querySelector('[data-role="languages"]'),
+      undoBtn: panel.querySelector('[data-role="undoBtn"]'),
       findMatchesBtn: panel.querySelector('[data-role="findMatchesBtn"]'),
       matchResults: panel.querySelector('[data-role="matchResults"]'),
       applyBtn: panel.querySelector('[data-role="applyBtn"]'),
@@ -523,9 +446,332 @@ console.log('[Gem] find-replace-panel.js loaded');
     }
   }
 
-  function resetFormState() {
+  /** Areas to search. Tokens aren't allowed in the preview text. */
+  function searchScopes(state) {
+    const scopes = normalizeScopes(state.scopes);
+    if (panelMode === 'tokens') scopes.preview = false;
+    return scopes;
+  }
+
+  function setPressed(buttons, isActive) {
+    buttons.forEach((button) => setOptionToggleState(button, isActive(button)));
+  }
+
+  function normalizePanelPrefs(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      mode: src.mode === 'tokens' ? 'tokens' : 'text',
+      scopes: src.scopes ? normalizeScopes(src.scopes) : null,
+      allLanguages: !!src.allLanguages,
+      lastUsedToken: typeof src.lastUsedToken === 'string' ? src.lastUsedToken : '',
+    };
+  }
+
+  function savePanelPrefs(patch) {
+    panelPrefs = { ...panelPrefs, ...patch };
+    if (!chrome?.storage?.local) return;
+    chrome.storage.local.set({ [PREFS_KEY]: panelPrefs });
+  }
+
+  function loadPanelPrefs(callback) {
+    const apply = (raw) => {
+      panelPrefs = normalizePanelPrefs(raw);
+      panelPrefsLoaded = true;
+      callback();
+    };
+    if (!chrome?.storage?.local) {
+      apply(null);
+      return;
+    }
+    chrome.storage.local.get({ [PREFS_KEY]: null }, (res) => apply(res[PREFS_KEY]));
+  }
+
+  function rememberSearchScopes() {
+    const state = readFormState();
+    if (state) savePanelPrefs({ scopes: normalizeScopes(state.scopes) });
+  }
+
+  function setPanelMode(mode) {
+    const els = getFormElements();
+    if (!els) return;
+    panelMode = mode;
+    savePanelPrefs({ mode });
+    setPressed(els.panel.querySelectorAll('[data-mode]'), (button) => button.dataset.mode === mode);
+    els.panel.querySelectorAll('[data-mode-only]').forEach((el) => {
+      el.hidden = el.dataset.modeOnly !== mode;
+    });
+    discardResults();
+    syncActionButtonState();
+    if (mode === 'tokens') {
+      renderTokenList('Reading tokens…');
+      loadReplacementTokens().then(refreshTokenList);
+    }
+  }
+
+  function setReplaceWith(kind) {
+    const els = getFormElements();
+    if (!els) return;
+    tokenState.replaceWith = kind;
+    setPressed(els.panel.querySelectorAll('[data-replace-with]'), (button) => button.dataset.replaceWith === kind);
+    els.panel.querySelectorAll('[data-replace-only]').forEach((el) => {
+      el.hidden = el.dataset.replaceOnly !== kind;
+    });
+  }
+
+  async function loadReplacementTokens() {
+    const state = tokenState;
+    state.snippets = await new Promise((resolve) => window.getSnippets((list) => resolve(list || [])));
+    renderTokenChoices();
+    // Fetched from Emarsys, so don't hold up the list for them.
+    window.gemEnsurePersonalizationTokensLoaded?.().then((tokens) => {
+      state.persTokens = tokens || [];
+      if (state === tokenState) renderTokenChoices();
+    });
+  }
+
+  function replacementTokenItems() {
+    return tokenState.snippets
+      .map((snippet) => ({
+        value: `snippet:${snippet.id}`,
+        label: String(snippet.name || '').trim(),
+      }))
+      .concat(
+        tokenState.persTokens.map((token) => ({
+          value: `pers:${token._id}`,
+          label: String(token.displayName || token.name || '').trim(),
+        }))
+      );
+  }
+
+  function rememberLastUsedToken() {
+    const value = String(tokenState.choice || '').trim();
+    if (!value || panelPrefs.lastUsedToken === value) return;
+    savePanelPrefs({ lastUsedToken: value });
+  }
+
+  function renderTokenChoices() {
+    const els = getFormElements();
+    if (!els?.tokenChoice) return;
+    const filter = els.tokenFilter.value.trim().toLowerCase();
+    const matches = (item) => item.label && item.label.toLowerCase().includes(filter);
+    const optionHtml = (item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`;
+    const group = (label, items) => {
+      const options = items
+        .filter(matches)
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+        .map(optionHtml);
+      return options.length ? `<optgroup label="${label}">${options.join('')}</optgroup>` : '';
+    };
+    const recent = replacementTokenItems().find((item) => item.value === panelPrefs.lastUsedToken);
+    els.tokenChoice.innerHTML =
+      (recent && matches(recent) ? `<optgroup label="Recently used">${optionHtml(recent)}</optgroup>` : '') +
+      group(
+        'Gemma snippets',
+        tokenState.snippets.map((snippet) => ({
+          value: `snippet:${snippet.id}`,
+          label: String(snippet.name || '').trim(),
+        }))
+      ) +
+      group(
+        'Personalization tokens',
+        tokenState.persTokens.map((token) => ({
+          value: `pers:${token._id}`,
+          label: String(token.displayName || token.name || '').trim(),
+        }))
+      );
+    els.tokenChoice.value = tokenState.choice;
+  }
+
+  /** The chosen replacement, or null when none is chosen yet. */
+  function readTokenReplacement() {
+    if (tokenState.replaceWith === 'text') return { text: getFormElements()?.tokenText.value ?? '' };
+    const snippet = tokenState.snippets.find((item) => `snippet:${item.id}` === tokenState.choice);
+    if (snippet) return { snippet };
+    const persToken = tokenState.persTokens.find((item) => `pers:${item._id}` === tokenState.choice);
+    return persToken ? { persToken } : null;
+  }
+
+  function renderTokenList(message) {
+    const els = getFormElements();
+    if (!els?.tokenList) return;
+    if (message || !tokenState.found.length) {
+      els.tokenList.innerHTML = `<div class="gem-find-replace-token-empty">${escapeHtml(message || 'No tokens in the ticked areas and languages.')}</div>`;
+      return;
+    }
+    const areas = { subject: 'Subject', body: 'Body', alt: 'ALT' };
+    els.tokenList.innerHTML = tokenState.found.map((item, index) => {
+      const where = Object.keys(areas)
+        .filter((scope) => item.counts[scope])
+        .map((scope) => `${areas[scope]} ${item.counts[scope]}`)
+        .join(' · ');
+      const code = String(item.code ?? '');
+      const charCount = code.length;
+      const charLabel = charCount === 1 ? '1 character' : `${charCount} characters`;
+      return `
+        <label class="gem-find-replace-token" title="${escapeHtml(code)}">
+          <input type="checkbox" data-token-index="${index}"${tokenState.picked.has(item.key) ? ' checked' : ''} />
+          <span class="gem-find-replace-token-text">
+            <span class="gem-find-replace-token-head">
+              <span class="gem-find-replace-token-name">${escapeHtml(item.name)}</span>
+              <span class="gem-find-replace-token-chars">${charLabel}</span>
+              <span class="gem-find-replace-token-where">${where}</span>
+            </span>
+            ${item.name === code ? '' : `<span class="gem-find-replace-token-code">${escapeHtml(code)}</span>`}
+          </span>
+        </label>
+      `;
+    }).join('');
+  }
+
+  async function refreshTokenList() {
+    const state = readFormState();
+    if (!state || panelMode !== 'tokens') return;
+    const run = (tokenState.listRun += 1);
+    const current = tokenState;
+    const locales = getTickedLocales();
+    const source = await backpack().readSource(locales);
+    // A newer refresh is on its way, or the panel was reset.
+    if (current !== tokenState || run !== tokenState.listRun) return;
+    tokenState.found = source.ok
+      ? backpack().listTokens(source, { locales, scopes: searchScopes(state), snippets: tokenState.snippets })
+      : [];
+    const present = new Set(tokenState.found.map((item) => item.key));
+    tokenState.picked = new Set([...tokenState.picked].filter((key) => present.has(key)));
+    renderTokenList(source.ok ? '' : source.error || 'Could not read the email.');
+    syncActionButtonState();
+  }
+
+  function normalizeLocale(value) {
+    return String(value || '').toLowerCase().replace(/_/g, '-').trim();
+  }
+
+  function languageLabel(locale) {
+    const languages =
+      typeof window.gemGetCampaignLanguages === 'function' ? window.gemGetCampaignLanguages() || [] : [];
+    const entry = languages.find((item) => normalizeLocale(item.value) === normalizeLocale(locale));
+    return entry?.label || locale;
+  }
+
+  function getTickedLocales() {
+    const { locales, selected, currentOnly, ticked } = languageState;
+    if (currentOnly || !ticked) return locales.filter((locale) => locale === selected);
+    return locales.filter((locale) => ticked.has(locale));
+  }
+
+  function renderLanguages() {
+    const els = getFormElements();
+    if (!els?.languages) return;
+    const { locales, selected, currentOnly } = languageState;
+    els.languages.hidden = locales.length < 2;
+    if (locales.length < 2) {
+      els.languages.innerHTML = '';
+      return;
+    }
+
+    const ticked = new Set(getTickedLocales());
+    const disabled = currentOnly ? ' disabled' : '';
+    const ordered = [...locales].sort((a, b) => (b === selected) - (a === selected));
+    els.languages.innerHTML = `
+      <legend class="gem-find-replace-label">Languages</legend>
+      <label class="gem-find-replace-scope gem-find-replace-all-languages"><input type="checkbox" data-role="allLanguages"${disabled} /> All languages</label>
+      ${ordered.map((locale) => `
+        <label class="gem-find-replace-scope"><input type="checkbox" data-locale="${escapeHtml(locale)}"${ticked.has(locale) ? ' checked' : ''}${disabled} /> ${escapeHtml(languageLabel(locale))}${locale === selected ? ' (open)' : ''}</label>
+      `).join('')}
+      ${currentOnly ? '<div class="gem-find-replace-languages-note">Emarsys only saves the open language in Translate mode.</div>' : ''}
+    `;
+    syncAllLanguagesCheckbox();
+  }
+
+  function syncAllLanguagesCheckbox() {
+    const all = getFormElements()?.languages?.querySelector('[data-role="allLanguages"]');
+    if (!all) return;
+    const count = getTickedLocales().length;
+    all.checked = count === languageState.locales.length;
+    all.indeterminate = count > 0 && !all.checked;
+  }
+
+  function onLanguageTickChange(event) {
+    const input = event.target;
+    const isAll = input.getAttribute('data-role') === 'allLanguages';
+    const ticked = new Set(getTickedLocales());
+    if (isAll) {
+      languageState.locales.forEach((locale) => (input.checked ? ticked.add(locale) : ticked.delete(locale)));
+    } else if (input.checked) {
+      ticked.add(input.getAttribute('data-locale'));
+    } else {
+      ticked.delete(input.getAttribute('data-locale'));
+    }
+    languageState.ticked = ticked;
+    if (isAll) {
+      getFormElements().languages.querySelectorAll('[data-locale]').forEach((el) => {
+        el.checked = input.checked;
+      });
+      // Remember the choice itself, including turning All languages back off.
+      savePanelPrefs({ allLanguages: !!input.checked });
+    } else if (getTickedLocales().length !== languageState.locales.length) {
+      // Unticking one language means the next email should not start with every language.
+      savePanelPrefs({ allLanguages: false });
+    }
+    syncAllLanguagesCheckbox();
+  }
+
+  async function refreshLanguages() {
+    const info = await backpack().readLanguages();
+    if (!info.ok) return info;
+    const before = getTickedLocales().join();
+    const signature = () => JSON.stringify([languageState.locales, languageState.selected, languageState.currentOnly]);
+    const previous = signature();
+    languageState.locales = info.locales;
+    languageState.selected = info.selectedLocale;
+    languageState.currentOnly = info.currentOnly;
+    if (panelPrefs.allLanguages && !info.currentOnly && !languageState.ticked && info.locales.length) {
+      languageState.ticked = new Set(info.locales);
+    }
+    if (signature() !== previous || !getFormElements()?.languages?.childElementCount) renderLanguages();
+    if (getTickedLocales().join() !== before) {
+      // Results on show belong to the languages that were ticked before.
+      if (before) discardResults();
+      syncActionButtonState();
+      if (panelMode === 'tokens') refreshTokenList();
+    }
+    return info;
+  }
+
+  /** Re-read the languages when the open one changes while the panel is showing. */
+  function watchOpenLanguage() {
+    stopLanguageWatch?.();
+    stopLanguageWatch = null;
+    if (typeof gemDomWatchSubscribe !== 'function') return;
+    let timer = null;
+    stopLanguageWatch = gemDomWatchSubscribe(() => {
+      if (timer || typeof window.gemGetSelectedLanguageValue !== 'function') return;
+      const shown = window.gemGetSelectedLanguageValue();
+      if (!shown || normalizeLocale(shown) === normalizeLocale(languageState.selected)) return;
+      // The language menu can change a moment before the email does.
+      timer = setTimeout(() => {
+        timer = null;
+        if (isFindReplaceActive()) refreshLanguages();
+      }, 300);
+    });
+  }
+
+  function syncUndoButton() {
+    const els = getFormElements();
+    if (!els?.undoBtn) return;
+    els.undoBtn.hidden = !lastReplacement;
+    if (lastReplacement) els.undoBtn.textContent = `Undo last replace (${lastReplacement.total})`;
+  }
+
+  function discardResults() {
+    scanRun += 1;
     clearMatchResults();
     hideReplacePreview();
+  }
+
+  function resetFormState() {
+    discardResults();
+    languageState.ticked = null;
+    renderLanguages();
     loadedPresetId = null;
     writeFormState(
       {
@@ -538,18 +784,34 @@ console.log('[Gem] find-replace-panel.js loaded');
       },
       null
     );
+    savePanelPrefs({ scopes: defaultScopes() });
     clearStoredPanelState();
+
+    const els = getFormElements();
+    if (!els) return;
+    tokenState.picked.clear();
+    tokenState.choice = '';
+    els.tokenFilter.value = '';
+    els.tokenText.value = '';
+    setReplaceWith('token');
+    renderTokenChoices();
+    refreshTokenList();
+    syncActionButtonState();
   }
 
   function syncActionButtonState() {
     const els = getFormElements();
     if (!els) return;
     const state = readFormState();
-    const hasFind = String(state?.find || '').trim().length > 0;
-    const enabledScopes = state ? Object.keys(SCOPE_LABELS).filter((key) => state.scopes[key]) : [];
+    const byToken = panelMode === 'tokens';
+    const hasFind = byToken ? tokenState.picked.size > 0 : String(state?.find || '').trim().length > 0;
+    const scopes = state ? searchScopes(state) : {};
+    const enabledScopes = Object.keys(SCOPE_LABELS).filter((key) => scopes[key]);
     const hasScope = enabledScopes.length > 0;
-    const disabled = !hasFind || !hasScope;
-    if (els.applyBtn) els.applyBtn.disabled = disabled;
+    // Before the email has loaded there is nothing to tick; searching then explains why.
+    const hasLanguage = !languageState.locales.length || getTickedLocales().length > 0;
+    const disabled = !hasFind || !hasScope || !hasLanguage;
+    if (els.applyBtn) els.applyBtn.disabled = disabled || (byToken && !readTokenReplacement());
     if (els.findMatchesBtn) els.findMatchesBtn.disabled = disabled;
   }
 
@@ -580,13 +842,19 @@ console.log('[Gem] find-replace-panel.js loaded');
     return `${escapeHtml(snippet.before)}<mark class="gem-find-replace-highlight">${escapeHtml(snippet.match)}</mark>${escapeHtml(snippet.after)}`;
   }
 
+  function renderLanguageCounts(languageCounts) {
+    if (!Array.isArray(languageCounts) || languageCounts.length < 2) return '';
+    return languageCounts
+      .map((row) => `<div class="gem-find-replace-match-results-scope">${escapeHtml(row.label)}: ${formatMatchCount(row.count)}.</div>`)
+      .join('');
+  }
+
   function renderMatchResults(result) {
     const els = getFormElements();
     if (!els?.matchResults || !result) return;
 
     const scopes = normalizeScopes(result.scopes);
     const counts = result.counts || {};
-    const availability = normalizeAvailability(result.availability);
     const enabledKeys = Object.keys(SCOPE_LABELS).filter((key) => scopes[key]);
     const total = enabledKeys.reduce((sum, key) => sum + (counts[key] || 0), 0);
 
@@ -594,19 +862,10 @@ console.log('[Gem] find-replace-panel.js loaded');
 
     if (enabledKeys.length > 1) {
       enabledKeys.forEach((key) => {
-        if (availability[key] === 'missing' || availability[key] === 'unavailable') {
-          html += `<div class="gem-find-replace-match-results-unavailable">${escapeHtml(SCOPE_UNAVAILABLE[key])}</div>`;
-          return;
-        }
-        const count = counts[key] || 0;
-        html += `<div class="gem-find-replace-match-results-scope">Found ${formatMatchCount(count)} in ${SCOPE_LABELS[key]}.</div>`;
+        html += `<div class="gem-find-replace-match-results-scope">Found ${formatMatchCount(counts[key])} in ${SCOPE_LABELS[key]}.</div>`;
       });
-    } else if (enabledKeys.length === 1) {
-      const key = enabledKeys[0];
-      if (availability[key] === 'missing' || availability[key] === 'unavailable') {
-        html += `<div class="gem-find-replace-match-results-unavailable">${escapeHtml(SCOPE_UNAVAILABLE[key])}</div>`;
-      }
     }
+    html += renderLanguageCounts(result.languageCounts);
 
     const locations = Array.isArray(result.locations) ? result.locations : [];
     if (locations.length) {
@@ -629,7 +888,7 @@ console.log('[Gem] find-replace-panel.js loaded');
     els.matchResults.hidden = false;
     lastMatchResults = {
       counts: { ...counts },
-      availability: { ...availability },
+      languageCounts: result.languageCounts || [],
       locations: locations.slice(0, MAX_DISPLAY_LOCATIONS),
       hiddenLocationCount: result.hiddenLocationCount || 0,
       scopes,
@@ -716,287 +975,75 @@ console.log('[Gem] find-replace-panel.js loaded');
     return false;
   }
 
-  async function scanCampaign(state, matcher, options = {}) {
-    const { mode = 'find' } = options;
-    const isPreview = mode === 'preview';
-    const isApply = mode === 'apply';
-    const replacement = isPreview || isApply ? state.replace : undefined;
-    const collectChanges = isPreview;
-    const simulateOnly = isPreview;
+  /** What to look for and what to put there, or null when the form isn't complete. */
+  function readSearch(state, replacing) {
+    if (panelMode === 'tokens') {
+      const replacement = replacing ? readTokenReplacement() : undefined;
+      if (!tokenState.picked.size || replacement === null) return null;
+      return {
+        tokens: { keys: new Set(tokenState.picked), snippets: tokenState.snippets },
+        replacement,
+      };
+    }
 
-    const counts = { subject: 0, preview: 0, body: 0, alt: 0 };
-    const availability = {
-      subject: 'disabled',
-      preview: 'disabled',
-      body: 'disabled',
-      alt: 'disabled',
+    const matcher = buildMatcherFromState(state);
+    if (!matcher) return null;
+    if (matcher.error) {
+      showToast(matcher.error, 'error');
+      return null;
+    }
+    // $1 and $& only mean something with a regular expression; otherwise "$15" is a price.
+    const text = state.isRegex ? state.replace : state.replace.replace(/\$/g, '$$$$');
+    return { matcher, replacement: replacing ? text : undefined };
+  }
+
+  /** Search the live campaign data. Returns null when there is nothing to show. */
+  async function runScan({ replacing }) {
+    discardResults();
+    const languages = await refreshLanguages();
+    const run = scanRun;
+    const state = readFormState();
+    const search = state && readSearch(state, replacing);
+    if (!search) return null;
+
+    const locales = getTickedLocales();
+    if (languages.ok && !locales.length) return null;
+    // A snippet can insert a personalization token, which is fetched from Emarsys.
+    if (search.replacement?.snippet) {
+      tokenState.persTokens = (await window.gemEnsurePersonalizationTokensLoaded?.()) || tokenState.persTokens;
+    }
+    const source = languages.ok ? await backpack().readSource(locales) : languages;
+    if (!source.ok) {
+      showToast(source.error || 'Could not read the email.', 'error', 4000);
+      return null;
+    }
+    // The form or the open language changed while the email was being read.
+    if (run !== scanRun) return null;
+
+    const scopes = searchScopes(state);
+    let plan;
+    try {
+      plan = backpack().buildPlan(source, { ...search, locales, scopes, labelFor: languageLabel });
+    } catch (err) {
+      showToast(err.message, 'error', 4000);
+      return null;
+    }
+    const listed = replacing ? plan.changes : plan.locations;
+    const listedTotal = replacing ? plan.changes.length : plan.total;
+    frLog('scan', { replacing, locales, counts: plan.counts, edits: plan.edits.length });
+    return {
+      ...plan,
+      campaignId: source.campaignId,
+      scopes,
+      locations: plan.locations.slice(0, MAX_DISPLAY_LOCATIONS),
+      changes: plan.changes.slice(0, MAX_DISPLAY_LOCATIONS),
+      hiddenLocationCount: Math.max(0, listedTotal - Math.min(listed.length, MAX_DISPLAY_LOCATIONS)),
     };
-    const locations = [];
-    const changes = [];
-
-    const maxLocations = MAX_DISPLAY_LOCATIONS;
-    const utils = dom();
-
-    if (isApply) {
-      frLog('scanCampaign(apply): start', {
-        find: state.find,
-        replace: state.replace,
-        isRegex: state.isRegex,
-        matchCase: state.matchCase,
-        wholeWord: state.wholeWord,
-        scopes: state.scopes,
-      });
-      captureFindReplaceSnapshot('apply-before');
-    }
-
-    if (state.scopes.subject) {
-      availability.subject = 'missing';
-      const subjectInput = document.querySelector('cb-personalizable-input-with-context#subject-line-input');
-      if (subjectInput) {
-        availability.subject = 'ok';
-        const current = getSubjectLineText(subjectInput);
-        const result = utils.processHtmlOrTextContent(current, matcher, {
-          replacement,
-          maxLocations: maxLocations - locations.length,
-          context: 'Subject line',
-          collectChanges,
-          simulateOnly,
-        });
-        counts.subject = result.count;
-        locations.push(...result.locations);
-        if (collectChanges) changes.push(...result.changes);
-        if (isApply && result.count > 0) {
-          frLog('apply subject: writing', {
-            matchCount: result.count,
-            beforeHash: frHash(current),
-            afterHash: frHash(result.text),
-            beforeSnippet: frSnippet(current),
-            afterSnippet: frSnippet(result.text),
-          });
-          const setOk = setSubjectLineContent(subjectInput, result.text);
-          const cmEl = subjectInput.querySelector('vce-codemirror .CodeMirror');
-          let dirtyPath = 'none';
-          if (typeof window.gemMarkEmarsysTextControlDirty === 'function') {
-            const textarea = cmEl?.querySelector('textarea');
-            if (textarea) {
-              window.gemMarkEmarsysTextControlDirty(textarea);
-              dirtyPath = 'gemMarkEmarsysTextControlDirty';
-            }
-          }
-          const verify = getSubjectLineText(subjectInput);
-          frLog('apply subject: after write', {
-            setOk,
-            dirtyPath,
-            verifyHash: frHash(verify),
-            verifyMatchesWrite: verify === result.text,
-            verifySnippet: frSnippet(verify),
-          });
-        }
-      } else if (isApply) {
-        frWarn('apply subject: field not found');
-      }
-    }
-
-    if (state.scopes.preview) {
-      availability.preview = 'missing';
-      const textarea = document.querySelector('cb-preheader textarea');
-      if (textarea) {
-        availability.preview = 'ok';
-        const before = textarea.value;
-        const result = utils.processHtmlOrTextContent(before, matcher, {
-          replacement,
-          maxLocations: maxLocations - locations.length,
-          context: 'Preview text',
-          collectChanges,
-          simulateOnly,
-        });
-        counts.preview = result.count;
-        locations.push(...result.locations);
-        if (collectChanges) changes.push(...result.changes);
-        if (isApply && result.count > 0) {
-          frLog('apply preview: writing', {
-            matchCount: result.count,
-            beforeHash: frHash(before),
-            afterHash: frHash(result.text),
-            beforeSnippet: frSnippet(before),
-            afterSnippet: frSnippet(result.text),
-          });
-          textarea.value = result.text;
-          let dirtyPath = 'none';
-          if (typeof window.gemMarkEmarsysTextControlDirty === 'function') {
-            window.gemMarkEmarsysTextControlDirty(textarea);
-            dirtyPath = 'gemMarkEmarsysTextControlDirty';
-          } else {
-            textarea.dispatchEvent(new Event('input', { bubbles: true }));
-            textarea.dispatchEvent(new Event('change', { bubbles: true }));
-            dirtyPath = 'native-input-change';
-          }
-          frLog('apply preview: after write', {
-            dirtyPath,
-            verifyHash: frHash(textarea.value),
-            verifyMatchesWrite: textarea.value === result.text,
-            verifySnippet: frSnippet(textarea.value),
-          });
-        }
-      } else if (isApply) {
-        frWarn('apply preview: field not found');
-      }
-    }
-
-    const previewDoc = getPreviewDocument();
-    if (state.scopes.body) {
-      availability.body = previewDoc ? 'ok' : 'unavailable';
-      if (previewDoc) {
-        if (isApply) {
-          frLog('apply body: before scanEmailBody', {
-            previewDocURL: (() => {
-              try {
-                return previewDoc.defaultView?.location?.href || null;
-              } catch (_) {
-                return 'inaccessible';
-              }
-            })(),
-            hasMarkEmailBodyDirty: typeof utils.markEmailBodyDirty === 'function',
-            hasSync:
-              typeof utils.syncPreviewContainerContentFromIframeDoc === 'function',
-            hasPrime: typeof utils.primeEmarsysEditablesInDoc === 'function',
-          });
-
-          // Wake lazy TinyMCE on dormant [e-editable] fields before mutating.
-          // Prime broadly (any non-empty dormant field), same approach as Gemma Magic Fill —
-          // a match-only filter was skipping candidates and leaving edits non-durable.
-          if (typeof utils.primeEmarsysEditablesInDoc === 'function') {
-            try {
-              const primeResult = await utils.primeEmarsysEditablesInDoc(previewDoc, {
-                filter: (el) => String(el.textContent || '').trim().length > 0,
-                release: false,
-              });
-              frLog('apply body: primed editables', primeResult);
-            } catch (e) {
-              frWarn(
-                'apply body: prime editables failed',
-                e && e.message ? e.message : e
-              );
-            }
-          }
-        }
-        const result = utils.scanEmailBody(previewDoc, matcher, {
-          replacement,
-          maxLocations: maxLocations - locations.length,
-          collectChanges,
-          simulateOnly,
-        });
-        counts.body = result.count;
-        locations.push(...result.locations);
-        if (collectChanges) changes.push(...result.changes);
-        if (isApply && result.count > 0) {
-          frLog('apply body: matches found, marking dirty', {
-            matchCount: result.count,
-            touchedCount: (result.touched || []).length,
-            touched: (result.touched || []).map(frDescribeNode),
-          });
-          utils.markEmailBodyDirty(previewDoc, result.touched);
-
-          try {
-            const findEditor =
-              typeof window.gemFindTinyMCEEditorForElement === 'function'
-                ? window.gemFindTinyMCEEditorForElement
-                : null;
-            const editor = findEditor
-              ? findEditor(previewDoc, (result.touched || [])[0])
-              : null;
-            frLog('apply body: TinyMCE probe after dirty', {
-              found: !!editor,
-              editorId: editor?.id || null,
-              isDirty:
-                typeof editor?.isDirty === 'function' ? editor.isDirty() : editor?.isDirty,
-            });
-          } catch (e) {
-            frWarn('apply body: TinyMCE probe failed', e && e.message ? e.message : e);
-          }
-        } else if (isApply) {
-          frLog('apply body: no matches');
-        }
-      } else if (isApply) {
-        frWarn('apply body: previewDoc unavailable');
-      }
-    }
-
-    if (state.scopes.alt) {
-      availability.alt = previewDoc ? 'ok' : 'unavailable';
-      if (previewDoc) {
-        const result = utils.scanImageAlts(previewDoc, matcher, {
-          replacement,
-          maxLocations: maxLocations - locations.length,
-          collectChanges,
-          simulateOnly,
-        });
-        counts.alt = result.count;
-        locations.push(...result.locations);
-        if (collectChanges) changes.push(...result.changes);
-        if (isApply && result.count > 0) {
-          frLog('apply alt: marking dirty', {
-            matchCount: result.count,
-            touchedCount: (result.touched || []).length,
-          });
-          utils.markImageAltsDirty(result.touched);
-        }
-      }
-    }
-
-    const totalLocations = locations.length;
-    let hiddenLocationCount = 0;
-    if (isPreview) {
-      hiddenLocationCount = Math.max(0, changes.length - MAX_DISPLAY_LOCATIONS);
-    } else {
-      const allLocationCount =
-        counts.subject + counts.preview + counts.body + counts.alt;
-      hiddenLocationCount = Math.max(0, allLocationCount - totalLocations);
-    }
-
-    const resultPayload = {
-      counts,
-      availability,
-      locations: locations.slice(0, MAX_DISPLAY_LOCATIONS),
-      changes: changes.slice(0, MAX_DISPLAY_LOCATIONS),
-      hiddenLocationCount,
-      total:
-        (state.scopes.subject ? counts.subject : 0) +
-        (state.scopes.preview ? counts.preview : 0) +
-        (state.scopes.body ? counts.body : 0) +
-        (state.scopes.alt ? counts.alt : 0),
-      scopes: normalizeScopes(state.scopes),
-    };
-
-    if (isApply) {
-      const afterSnap = captureFindReplaceSnapshot('apply-after');
-      frLog('scanCampaign(apply): complete', {
-        counts: resultPayload.counts,
-        total: resultPayload.total,
-        availability: resultPayload.availability,
-        afterBodyHash: afterSnap.body.textHash,
-        afterContainerHash: afterSnap.containerContent.hash,
-      });
-    }
-
-    return resultPayload;
   }
 
   async function findMatches() {
-    hideReplacePreview();
-    const state = readFormState();
-    if (!state) return;
-
-    const findTrimmed = state.find.trim();
-    if (!findTrimmed) return;
-
-    const matcher = buildMatcherFromState(state);
-    if (matcher?.error) {
-      window.gemShowToast && window.gemShowToast(matcher.error, { type: 'error', duration: 3000 });
-      return;
-    }
-
-    const result = await scanCampaign(state, matcher);
+    const result = await runScan({ replacing: false });
+    if (!result) return;
     renderMatchResults(result);
     persistPanelState();
   }
@@ -1007,7 +1054,11 @@ console.log('[Gem] find-replace-panel.js loaded');
 
     const total = plan.total || 0;
     if (total <= 0) {
-      window.gemShowToast && window.gemShowToast('No matches to replace.', { type: 'info', duration: 2500 });
+      showToast('No matches to replace.', 'info', 2500);
+      return;
+    }
+    if (!plan.edits.length) {
+      showToast('The replacement is the same as what was found.', 'info');
       return;
     }
 
@@ -1018,13 +1069,10 @@ console.log('[Gem] find-replace-panel.js loaded');
     const enabledKeys = Object.keys(SCOPE_LABELS).filter((key) => plan.scopes[key]);
     if (enabledKeys.length > 1) {
       enabledKeys.forEach((key) => {
-        if (plan.availability[key] === 'missing' || plan.availability[key] === 'unavailable') {
-          html += `<div class="gem-find-replace-match-results-unavailable">${escapeHtml(SCOPE_UNAVAILABLE[key])}</div>`;
-        } else {
-          html += `<div class="gem-find-replace-match-results-scope">${formatMatchCount(plan.counts[key] || 0)} in ${SCOPE_LABELS[key]}.</div>`;
-        }
+        html += `<div class="gem-find-replace-match-results-scope">${formatMatchCount(plan.counts[key])} in ${SCOPE_LABELS[key]}.</div>`;
       });
     }
+    html += renderLanguageCounts(plan.languageCounts);
 
     plan.changes.forEach((change) => {
       html += `
@@ -1050,85 +1098,76 @@ console.log('[Gem] find-replace-panel.js loaded');
   }
 
   async function prepareFindReplace() {
-    clearMatchResults();
-    hideReplacePreview();
-
-    const state = readFormState();
-    if (!state) return;
-
-    const findTrimmed = state.find.trim();
-    if (!findTrimmed) return;
-
-    const matcher = buildMatcherFromState(state);
-    if (matcher?.error) {
-      window.gemShowToast && window.gemShowToast(matcher.error, { type: 'error', duration: 3000 });
-      return;
-    }
-
-    frLog('prepareFindReplace: building preview plan', {
-      find: findTrimmed,
-      replace: state.replace,
-      scopes: state.scopes,
-    });
-    const plan = await scanCampaign(state, matcher, { mode: 'preview' });
-    frLog('prepareFindReplace: plan ready', {
-      total: plan.total,
-      counts: plan.counts,
-      availability: plan.availability,
-    });
-
-    showReplacePreview(plan);
+    const plan = await runScan({ replacing: true });
+    if (plan) showReplacePreview(plan);
   }
 
   async function confirmFindReplace() {
-    if (!pendingReplacePlan) {
-      frWarn('confirmFindReplace: no pendingReplacePlan');
-      return;
+    const plan = pendingReplacePlan;
+    if (!plan) return;
+    pendingReplacePlan = null;
+
+    // Commits any text edit still open; if it touched a planned field, the apply reports it.
+    if (typeof flushActiveBlockEditors === 'function') await flushActiveBlockEditors();
+    const result = await backpack().applyChanges(plan.edits, { campaignId: plan.campaignId });
+    frLog('apply', { ok: result.ok, error: result.error, kept: result.kept?.length });
+
+    if (result.kept?.length) {
+      lastReplacement = {
+        campaignId: plan.campaignId,
+        edits: result.kept,
+        total: result.ok ? plan.total : result.kept.length,
+      };
+      syncUndoButton();
+    }
+    discardResults();
+    refreshTokenList();
+    if (result.ok && panelMode === 'tokens' && tokenState.replaceWith === 'token') {
+      rememberLastUsedToken();
+      renderTokenChoices();
     }
 
-    const state = readFormState();
-    if (!state) return;
-
-    const matcher = buildMatcherFromState(state);
-    if (matcher?.error) {
-      frWarn('confirmFindReplace: matcher error', matcher.error);
+    if (!result.ok) {
+      showToast(result.error || 'Could not replace the text.', 'error', 4000);
+      if (result.stale) await prepareFindReplace();
       return;
     }
-
-    frLog('confirmFindReplace: applying now', {
-      plannedTotal: pendingReplacePlan.total,
-      find: state.find,
-      replace: state.replace,
-      scopes: state.scopes,
-    });
-
-    const beforeSnap = captureFindReplaceSnapshot('confirm-before');
-    const applied = await scanCampaign(state, matcher, { mode: 'apply' });
-    const total = applied.total || 0;
-    const afterSnap = captureFindReplaceSnapshot('confirm-after');
-
-    frLog('confirmFindReplace: applied', {
-      total,
-      counts: applied.counts,
-      bodyChanged: beforeSnap.body.textHash !== afterSnap.body.textHash,
-      containerChanged: beforeSnap.containerContent.hash !== afterSnap.containerContent.hash,
-      subjectChanged: beforeSnap.subject.hash !== afterSnap.subject.hash,
-      previewChanged: beforeSnap.preview.hash !== afterSnap.preview.hash,
-      beforeContainerHash: beforeSnap.containerContent.hash,
-      afterContainerHash: afterSnap.containerContent.hash,
-      beforeBodyHash: beforeSnap.body.textHash,
-      afterBodyHash: afterSnap.body.textHash,
-    });
-
-    hideReplacePreview();
-    clearMatchResults();
-
-    window.gemShowToast &&
-      window.gemShowToast(`Replaced ${total} occurrence${total === 1 ? '' : 's'}.`, {
-        type: 'success',
-        duration: 3000,
-      });
+    const changedLanguages = new Set(plan.edits.map((edit) => edit.locale)).size;
+    showToast(
+      `Replaced ${plan.total} occurrence${plan.total === 1 ? '' : 's'}${changedLanguages > 1 ? ` in ${changedLanguages} languages` : ''}.`,
+      'success'
+    );
     persistPanelState();
+  }
+
+  async function undoLastReplace() {
+    const last = lastReplacement;
+    if (!last) return;
+    lastReplacement = null;
+    syncUndoButton();
+
+    if (typeof flushActiveBlockEditors === 'function') await flushActiveBlockEditors();
+    const result = await backpack().applyChanges(
+      last.edits.map((edit) => ({ ...edit, stored: edit.after, after: edit.before })),
+      { campaignId: last.campaignId, skipStale: true }
+    );
+    if (!result.ok) {
+      lastReplacement = last;
+      syncUndoButton();
+      showToast(result.error || 'Could not undo the replacement.', 'error', 4000);
+      return;
+    }
+    discardResults();
+    refreshTokenList();
+    if (result.skipped) {
+      showToast(
+        `Undone, except ${result.skipped} field${result.skipped === 1 ? '' : 's'} edited since.`,
+        'warn',
+        4000
+      );
+    } else {
+      showToast('Replacement undone.', 'success');
+    }
   }
 
   function loadPresetsFromStorage(callback) {
@@ -1233,8 +1272,7 @@ console.log('[Gem] find-replace-panel.js loaded');
     panelHandlersBound = true;
 
     const onFormChange = () => {
-      clearMatchResults();
-      hideReplacePreview();
+      discardResults();
       syncActionButtonState();
       persistPanelStateDebounced();
     };
@@ -1243,7 +1281,48 @@ console.log('[Gem] find-replace-panel.js loaded');
     els.replaceInput.addEventListener('input', onFormChange);
 
     els.scopeInputs.forEach((input) => {
-      input.addEventListener('change', onFormChange);
+      input.addEventListener('change', () => {
+        rememberSearchScopes();
+        onFormChange();
+        refreshTokenList();
+      });
+    });
+
+    els.panel.querySelectorAll('[data-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.mode !== panelMode) setPanelMode(button.dataset.mode);
+      });
+    });
+    els.panel.querySelectorAll('[data-replace-with]').forEach((button) => {
+      button.addEventListener('click', () => {
+        setReplaceWith(button.dataset.replaceWith);
+        onFormChange();
+      });
+    });
+    els.panel.querySelector('[data-role="refreshTokens"]').addEventListener('click', () => {
+      discardResults();
+      refreshTokenList();
+    });
+    els.tokenList.addEventListener('change', (event) => {
+      const item = tokenState.found[Number(event.target.dataset.tokenIndex)];
+      if (!item) return;
+      if (event.target.checked) tokenState.picked.add(item.key);
+      else tokenState.picked.delete(item.key);
+      onFormChange();
+    });
+    els.tokenFilter.addEventListener('input', renderTokenChoices);
+    els.tokenChoice.addEventListener('change', () => {
+      tokenState.choice = els.tokenChoice.value;
+      rememberLastUsedToken();
+      renderTokenChoices();
+      onFormChange();
+    });
+    els.tokenText.addEventListener('input', onFormChange);
+
+    els.languages.addEventListener('change', (event) => {
+      onLanguageTickChange(event);
+      onFormChange();
+      refreshTokenList();
     });
 
     els.regexToggle.addEventListener('click', () => {
@@ -1270,6 +1349,7 @@ console.log('[Gem] find-replace-panel.js loaded');
     els.applyBtn.addEventListener('click', prepareFindReplace);
     els.confirmReplaceBtn.addEventListener('click', confirmFindReplace);
     els.cancelReplaceBtn.addEventListener('click', hideReplacePreview);
+    els.undoBtn.addEventListener('click', undoLastReplace);
     els.saveBtn.addEventListener('click', saveCurrentPreset);
     els.clearBtn.addEventListener('click', resetFormState);
 
@@ -1288,8 +1368,7 @@ console.log('[Gem] find-replace-panel.js loaded');
       const preset = savedPresets.find((item) => item.id === id);
       if (!preset) return;
       writeFormState(preset, preset.id);
-      clearMatchResults();
-      hideReplacePreview();
+      discardResults();
       persistPanelState();
     });
   }
@@ -1318,20 +1397,34 @@ console.log('[Gem] find-replace-panel.js loaded');
     navContent.insertAdjacentHTML('afterbegin', createFindReplacePanelHTML());
     panelHandlersBound = false;
     bindPanelHandlers();
+    languageState = { locales: [], selected: null, currentOnly: false, ticked: null };
+    panelMode = 'text';
+    tokenState = emptyTokenState();
+    syncUndoButton();
+    watchOpenLanguage();
 
-    loadPresetsFromStorage(() => {
-      restorePanelStateFromStorage();
-      renderSavedPresetsList();
-      syncWholeWordState();
-      requestAnimationFrame(() => {
-        const els = getFormElements();
-        els?.findInput?.focus();
+    loadPanelPrefs(() => {
+      if (!isFindReplaceActive()) return;
+      if (panelPrefs.scopes) writeFormState({ ...readFormState(), scopes: panelPrefs.scopes });
+      if (panelPrefs.mode === 'tokens') setPanelMode('tokens');
+      refreshLanguages();
+      loadPresetsFromStorage(() => {
+        restorePanelStateFromStorage();
+        if (panelPrefs.scopes) writeFormState({ ...readFormState(), scopes: panelPrefs.scopes }, loadedPresetId);
+        renderSavedPresetsList();
+        syncWholeWordState();
+        requestAnimationFrame(() => {
+          const els = getFormElements();
+          if (panelMode === 'text') els?.findInput?.focus();
+        });
       });
     });
   }
 
   function deactivateFindReplacePanel() {
     persistPanelState();
+    stopLanguageWatch?.();
+    stopLanguageWatch = null;
 
     const navItem = document.querySelector(`#${TAB_ID} e-verticalnav-item`);
     if (navItem) {
@@ -1406,8 +1499,8 @@ console.log('[Gem] find-replace-panel.js loaded');
   }
 
   function initFindReplacePanel() {
-    if (!window.gemFindReplaceDom) {
-      console.warn('[Gem] find-replace-panel.js requires find-replace-dom-utils.js');
+    if (!window.gemFindReplaceDom || !window.gemFindReplaceBackpack) {
+      console.warn('[Gem] find-replace-panel.js requires find-replace-dom-utils.js and find-replace-backpack.js');
     }
 
     waitForVerticalNav();

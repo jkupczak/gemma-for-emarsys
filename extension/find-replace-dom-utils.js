@@ -1429,57 +1429,6 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
     return { count, locations, changes, touched: Array.from(touched) };
   }
 
-  function scanImageAlts(doc, matcher, options = {}) {
-    const {
-      replacement = undefined,
-      maxLocations = MAX_LOCATION_DEFAULT,
-      collectChanges = false,
-      simulateOnly = false,
-    } = options;
-    let count = 0;
-    const locations = [];
-    const changes = [];
-    const touched = [];
-    const hasReplacement = replacement !== undefined;
-
-    doc.querySelectorAll('img[e-editable]').forEach((img, index) => {
-      const alt = String(img.getAttribute('alt') || '');
-      const context = `Image ALT ${index + 1}`;
-      if (hasReplacement && simulateOnly) {
-        const result = replaceInString(alt, matcher, replacement);
-        if (result.count > 0) {
-          count += result.count;
-          if (collectChanges) {
-            result.changes.forEach((item) => changes.push({ ...item, context }));
-          }
-        }
-      } else if (hasReplacement) {
-        const result = replaceInString(alt, matcher, replacement);
-        if (result.count > 0) {
-          img.setAttribute('alt', result.text);
-          count += result.count;
-          touched.push(img);
-          if (collectChanges) {
-            result.changes.forEach((item) => changes.push({ ...item, context }));
-          }
-        }
-      } else {
-        const altCount = countMatchesInString(alt, matcher);
-        count += altCount;
-        if (altCount > 0 && locations.length < maxLocations) {
-          locations.push(
-            ...findMatchesInString(alt, matcher, {
-              max: maxLocations - locations.length,
-              context,
-            })
-          );
-        }
-      }
-    });
-
-    return { count, locations, changes, touched };
-  }
-
   // Gated by debug-logging-gate.js when "Enable debug logging" is off.
   const BODY_SYNC_LOG = '[Gem][BodySync]';
 
@@ -2631,15 +2580,6 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
       });
   }
 
-  function markImageAltsDirty(images) {
-    images.forEach((img) => {
-      try {
-        img.dispatchEvent(new Event('input', { bubbles: true }));
-        img.dispatchEvent(new Event('change', { bubbles: true }));
-      } catch (_) {}
-    });
-  }
-
   function escapeHtmlAttributeValue(value) {
     return String(value || '')
       .replace(/&/g, '&amp;')
@@ -2873,10 +2813,9 @@ console.log('[Gem] find-replace-dom-utils.js loaded');
     replaceInString,
     expandReplacement,
     processHtmlOrTextContent,
+    applyTextReplacementsInEditableRoot,
     scanEmailBody,
-    scanImageAlts,
     markEmailBodyDirty,
-    markImageAltsDirty,
     replaceEditableAltInHtmlString,
     syncImageAltToContainer,
     persistImageAltChange,

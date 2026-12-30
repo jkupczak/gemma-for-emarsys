@@ -49,7 +49,8 @@ console.log("[Gem] storage-measurement.js loaded");
       match: (key) =>
         key === "gemGemmaCheckHiddenRows" ||
         key === "gemGemmaCheckCustomBlockRows" ||
-        key === "gemGemmaCheckCampaignSort",
+        key === "gemGemmaCheckCampaignSort" ||
+        key === "gemGemmaCheckTokenDisplay",
     },
     {
       name: "Find & Replace",

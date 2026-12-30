@@ -1964,7 +1964,7 @@ function placeHeaderActionsAfterMenuTrigger(headerActionsDiv) {
 }
 
 /**
- * Save button overflow menu (Copy shareable link, Copy campaign name, Duplicate).
+ * Save button overflow menu (Save All Drafts, Copy shareable link, Copy campaign name, Duplicate).
  * "Finish Editing" is included only when `finishButtonElement` is given (Focus Layout hides
  * Emarsys's own Finish Editing button; Standard Layout keeps it visible).
  * `anchorEl` (element, or function returning one) is what the menu aligns under; clicks inside
@@ -1998,6 +1998,7 @@ function createSaveOverflowMenu({ anchorEl, moreButtonClass, finishButtonElement
     return item;
   }
 
+  const saveAllItem = makeItem('Save All Drafts');
   const finishItem = finishButtonElement ? makeItem('Finish Editing') : null;
   const shareItem = makeItem('Copy shareable link');
   const copyCampaignNameItem = makeItem('Copy campaign name');
@@ -2008,6 +2009,7 @@ function createSaveOverflowMenu({ anchorEl, moreButtonClass, finishButtonElement
   duplicateSpinner.hidden = true;
   duplicateItem.appendChild(duplicateSpinner);
 
+  menu.appendChild(saveAllItem);
   if (finishItem) menu.appendChild(finishItem);
   menu.appendChild(shareItem);
   menu.appendChild(copyCampaignNameItem);
@@ -2052,6 +2054,13 @@ function createSaveOverflowMenu({ anchorEl, moreButtonClass, finishButtonElement
     });
   }
 
+  saveAllItem.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (saveAllItem.disabled) return;
+    closeMenu();
+    void saveAllUnsavedDrafts(saveAllItem);
+  });
+
   shareItem.addEventListener('click', (e) => {
     e.stopPropagation();
     closeMenu();
@@ -2079,6 +2088,43 @@ function createSaveOverflowMenu({ anchorEl, moreButtonClass, finishButtonElement
   });
 
   return { moreButton, menu, closeMenu };
+}
+
+function saveAllUnsavedDrafts(menuItem) {
+  if (menuItem) menuItem.disabled = true;
+  return new Promise((resolve) => {
+    if (!chrome?.runtime?.sendMessage) {
+      if (window.gemShowToast) window.gemShowToast('Could not save drafts in other tabs.', { type: 'error' });
+      if (menuItem) menuItem.disabled = false;
+      resolve(null);
+      return;
+    }
+    chrome.runtime.sendMessage({ action: 'gemSaveAllUnsavedDrafts' }, (res) => {
+      if (menuItem) menuItem.disabled = false;
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        if (window.gemShowToast) {
+          window.gemShowToast(
+            (chrome.runtime.lastError && chrome.runtime.lastError.message) ||
+              (res && res.reason) ||
+              'Could not save drafts in other tabs.',
+            { type: 'error' }
+          );
+        }
+        resolve(res || null);
+        return;
+      }
+      const started = Number(res.started) || 0;
+      if (window.gemShowToast) {
+        window.gemShowToast(
+          started
+            ? `Saving drafts in ${started} tab${started === 1 ? '' : 's'}.`
+            : 'No unsaved drafts to save.',
+          { type: started ? 'success' : 'info' }
+        );
+      }
+      resolve(res);
+    });
+  });
 }
 
 function setupFocusSaveSplitMenu(headerActionsDiv, saveButtonElement, finishButtonElement) {

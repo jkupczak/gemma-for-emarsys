@@ -38,6 +38,8 @@
   const VARIABLE_UNDO_RESPONSE = 'gem-campaign-variable-undo-response';
   const VARIABLE_META_REQUEST = 'gem-campaign-variable-meta-request';
   const VARIABLE_META_RESPONSE = 'gem-campaign-variable-meta-response';
+  const FIND_REPLACE_REQUEST = 'gem-find-replace-request';
+  const FIND_REPLACE_RESPONSE = 'gem-find-replace-response';
   const UPDATE_MULTILANGUAGE = '[UPDATER]UPDATE_MULTILANGUAGE';
   const UPDATE_CONTENT = '[API]UPDATE_CONTENT';
 
@@ -947,9 +949,6 @@
     const placement =
       options.placement === 'below' ? 'below' :
       options.placement === 'replace' ? 'replace' : 'above';
-    if (placement === 'replace' && parsed.blocks.length !== 1) {
-      return { ok: false, error: 'Paste and replace only works with one copied block.' };
-    }
     if (placement === 'replace' && !options.anchorId) {
       return { ok: false, error: 'Choose a block to replace.' };
     }
@@ -1178,6 +1177,271 @@
       storeDispatched: true,
       dispatchType: UPDATE_MULTILANGUAGE,
     };
+  }
+
+  // ------------------------------------------------------------
+  // Find and Replace: read and write subject, preview text, body text and image ALT
+  // straight in the live store, for any language.
+  // ------------------------------------------------------------
+
+  function bodyOverrideBuckets(locale) {
+    let root = null;
+    try {
+      root = (window.top || window).__gemBodyFieldOverrides;
+    } catch (_) {
+      root = window.__gemBodyFieldOverrides;
+    }
+    if (!root || typeof root !== 'object') return [];
+    const norm = normalizeLocaleKey(locale);
+    return Object.keys(root)
+      .filter((key) => key === 'unknown' || normalizeLocaleKey(key) === norm)
+      .map((key) => root[key])
+      .filter((bucket) => bucket && typeof bucket === 'object');
+  }
+
+  // Text an earlier screen-only edit (Magic Fill, keyword swap) repaints over the stored text.
+  function bodyOverrideHtml(buckets, blockId, field) {
+    let html = null;
+    buckets.forEach((bucket) => {
+      const entry = bucket[blockId + ':' + field];
+      if (entry && entry.html != null) html = String(entry.html);
+    });
+    return html;
+  }
+
+  function readFindReplaceState() {
+    const editor = editorApi();
+    if (!editor) {
+      return { ok: false, error: 'The email editor is not ready. Wait for the campaign to finish loading.' };
+    }
+    const state = readStoreState(editor.store);
+    const payload = payloadFromEditorState(state);
+    if (!payload) return { ok: false, error: 'The editor does not have an email loaded yet.' };
+    return {
+      ok: true,
+      editor: editor,
+      payload: payload,
+      contents: payload.campaign.contents,
+      selectedLocale: state.core.selectedLocale,
+      campaignId: campaignIdFromPayload(payload),
+      // Translate mode saves only the languages Emarsys itself marked as changed.
+      currentOnly: !!(state.config && state.config.editorMode === 'translate'),
+    };
+  }
+
+  function slimFieldForFindReplace(field) {
+    if (!field || typeof field !== 'object') return {};
+    const slim = {};
+    if (typeof field.value === 'string') slim.value = field.value;
+    if (field.attributes && field.attributes.alt != null) slim.alt = String(field.attributes.alt);
+    return slim;
+  }
+
+  function readFindReplaceSource(rawLocales) {
+    const live = readFindReplaceState();
+    if (!live.ok) return live;
+
+    const wanted = Array.isArray(rawLocales) ? rawLocales : [];
+    const languages = {};
+    const templateIds = new Set();
+    Object.keys(live.contents).forEach(function (locale) {
+      if (!wanted.includes(locale)) return;
+      const entry = live.contents[locale] || {};
+      const basics = entry.email_basics || {};
+      const buckets = bodyOverrideBuckets(locale);
+      languages[locale] = {
+        subject: String(basics.subject || ''),
+        preheader: String(basics.preheader || ''),
+        blocks: (Array.isArray(entry.blocks) ? entry.blocks : []).map(function (block, index) {
+          const blockId = String(block._id);
+          const content = {};
+          Object.keys(block.content || {}).forEach(function (key) {
+            content[key] = slimFieldForFindReplace(block.content[key]);
+          });
+          const overrides = {};
+          buckets.forEach(function (bucket) {
+            Object.keys(bucket).forEach(function (key) {
+              const row = bucket[key];
+              if (!row || String(row.blockId || '') !== blockId) return;
+              overrides[row.eEditable] = bodyOverrideHtml(buckets, blockId, row.eEditable);
+            });
+          });
+          if (block.template != null) templateIds.add(String(block.template));
+          return {
+            _id: blockId,
+            index: index,
+            template: block.template,
+            html: block.html,
+            optionals: block.optionals,
+            content: content,
+            overrides: overrides,
+          };
+        }),
+      };
+    });
+
+    const available = live.payload.campaign.template_resources.available_block_templates;
+    return {
+      ok: true,
+      campaignId: live.campaignId,
+      selectedLocale: live.selectedLocale,
+      currentOnly: live.currentOnly,
+      locales: Object.keys(live.contents),
+      languages: languages,
+      templates: (Array.isArray(available) ? available : [])
+        .filter((template) => template && templateIds.has(String(template._id)))
+        .map((template) => ({
+          _id: String(template._id),
+          name: String(template.name || ''),
+          html: template.html,
+          optionals: template.optionals,
+        })),
+    };
+  }
+
+  function findReplaceBlock(contents, change) {
+    const entry = contents[change.locale];
+    const blocks = entry && Array.isArray(entry.blocks) ? entry.blocks : [];
+    const atIndex = blocks[change.blockIndex];
+    if (atIndex && String(atIndex._id) === change.blockId) return atIndex;
+    return blocks.find((block) => block && String(block._id) === change.blockId) || null;
+  }
+
+  // undefined = the block or language is gone; null = the field still uses its template default.
+  function readFindReplaceValue(contents, change) {
+    const entry = contents[change.locale];
+    if (!entry) return undefined;
+    if (change.kind === 'subject' || change.kind === 'preheader') {
+      return String((entry.email_basics || {})[change.kind] || '');
+    }
+    const block = findReplaceBlock(contents, change);
+    if (!block) return undefined;
+    const slim = slimFieldForFindReplace(block.content && block.content[change.field]);
+    const value = change.kind === 'alt' ? slim.alt : slim.value;
+    return value === undefined ? null : value;
+  }
+
+  function writeFindReplaceValue(contents, change) {
+    const entry = contents[change.locale];
+    if (change.kind === 'subject' || change.kind === 'preheader') {
+      entry.email_basics = Object.assign({}, entry.email_basics, { [change.kind]: change.after });
+      return;
+    }
+    const block = findReplaceBlock(contents, change);
+    if (change.kind === 'alt') {
+      setImageAltOnBlock(block, change.field, change.after);
+      return;
+    }
+    if (!block.content || typeof block.content !== 'object') block.content = {};
+    block.content[change.field] = Object.assign({}, block.content[change.field], { value: change.after });
+  }
+
+  // Emarsys's own content action finds a block by id and reads the field name as a path.
+  function canUseContentAction(contents, change) {
+    if (change.kind === 'subject' || change.kind === 'preheader') return true;
+    if (/[.[\]]/.test(change.field)) return false;
+    return contents[change.locale].blocks.filter((block) => String(block._id) === change.blockId).length === 1;
+  }
+
+  function dispatchCurrentLanguageChanges(live, changes) {
+    const updateInfo = [];
+    const actions = [];
+    changes.forEach(function (change) {
+      if (change.kind === 'subject') {
+        actions.push({ type: '[API]CHANGE_SUBJECT', payload: { subject: change.after } });
+      } else if (change.kind === 'preheader') {
+        actions.push({ type: '[API]CHANGE_PREHEADER', payload: { preheader: change.after } });
+      } else if (change.kind === 'alt') {
+        const block = findReplaceBlock(live.contents, change);
+        updateInfo.push.apply(updateInfo, buildImageAltUpdateInfo(
+          [block], { eEditable: change.field, alt: change.after }, true
+        ));
+      } else {
+        updateInfo.push({
+          blockId: change.blockId,
+          change: { contentPath: change.field + '.value', newContent: change.after },
+        });
+      }
+    });
+    if (updateInfo.length) actions.push({ type: UPDATE_CONTENT, payload: { updateInfo: updateInfo } });
+
+    live.editor.zone.run(function () {
+      // One batch, so Emarsys's own undo reverts it in one step.
+      live.editor.store.dispatch({
+        type: '[APP]START_BATCH',
+        payload: { id: 'gem-find-replace-' + Date.now(), message: 'Gemma Find and Replace' },
+      });
+      try {
+        actions.forEach((action) => live.editor.store.dispatch(action));
+      } finally {
+        live.editor.store.dispatch({ type: '[APP]FINISH_BATCH' });
+      }
+    });
+  }
+
+  /**
+   * Each change: { locale, kind: subject|preheader|text|alt, blockId, blockIndex, field, stored, after }.
+   * `stored` is what the store must still hold. Normally one mismatch stops everything;
+   * with `skipStale` (undo) only the fields edited since are left alone.
+   */
+  function applyFindReplaceChanges(rawChanges, options) {
+    const opts = options || {};
+    const live = readFindReplaceState();
+    if (!live.ok) return live;
+    if (opts.campaignId && live.campaignId && opts.campaignId !== live.campaignId) {
+      return { ok: false, error: 'The editor is showing a different campaign.' };
+    }
+
+    const all = Array.isArray(rawChanges) ? rawChanges : [];
+    const changes = all.filter((change) => readFindReplaceValue(live.contents, change) === change.stored);
+    const skipped = all.length - changes.length;
+    if (skipped && !opts.skipStale) {
+      return { ok: false, stale: true, error: 'The email changed in the meantime. Review the changes again.' };
+    }
+    if (!changes.length) {
+      return { ok: false, error: 'Those fields have been edited since, so nothing was changed.' };
+    }
+
+    const isCurrent = (change) => change.locale === live.selectedLocale;
+    if (live.currentOnly && !changes.every(isCurrent)) {
+      return { ok: false, error: 'Emarsys only saves the open language in Translate mode.' };
+    }
+
+    const viaActions = changes.filter((change) => isCurrent(change) && canUseContentAction(live.contents, change));
+    const viaCampaign = changes.filter((change) => !viaActions.includes(change));
+
+    try {
+      if (viaCampaign.length) {
+        const campaign = JSON.parse(JSON.stringify(live.payload.campaign));
+        viaCampaign.forEach((change) => writeFindReplaceValue(campaign.contents, change));
+        const dispatched = dispatchCampaign(campaign);
+        if (!dispatched.ok) return dispatched;
+      }
+      if (viaActions.length) dispatchCurrentLanguageChanges(live, viaActions);
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'The editor rejected the changes.' };
+    }
+
+    const after = readFindReplaceState();
+    const kept = after.ok
+      ? changes.filter((change) => readFindReplaceValue(after.contents, change) === change.after)
+      : [];
+    kept.forEach(function (change) {
+      const key = change.blockId + ':' + change.field;
+      if (change.kind === 'text') bodyOverrideBuckets(change.locale).forEach((bucket) => { delete bucket[key]; });
+      if (change.kind === 'alt') imageAltOverrideBuckets(change.locale).forEach((bucket) => { delete bucket[key]; });
+    });
+    notifyCampaignBlocksChanged(live.selectedLocale);
+
+    if (kept.length !== changes.length) {
+      return {
+        ok: false,
+        partial: true,
+        kept: kept,
+        error: 'The editor did not keep ' + (changes.length - kept.length) + ' of the changes.',
+      };
+    }
+    return { ok: true, kept: kept, skipped: skipped };
   }
 
   function readLiveSlimBlocks(preferredLang) {
@@ -1949,6 +2213,24 @@
     try {
       window.postMessage(Object.assign({ source: BLOCK_PASTE_RESPONSE, requestId: requestId }, result || { ok: false, canUndo: !!draftFillUndoBody, error: 'Could not add the blocks.' }), '*');
     } catch (_) {}
+  });
+
+  window.addEventListener('message', function onFindReplaceRequest(event) {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== FIND_REPLACE_REQUEST || !data.requestId) return;
+    let result;
+    try {
+      result = data.action === 'apply'
+        ? applyFindReplaceChanges(data.changes, data.options)
+        : readFindReplaceSource(data.locales);
+    } catch (err) {
+      result = { ok: false, error: err && err.message ? err.message : 'Could not reach the email.' };
+    }
+    window.postMessage(Object.assign({}, result, {
+      source: FIND_REPLACE_RESPONSE,
+      requestId: String(data.requestId),
+    }), '*');
   });
 
   window.addEventListener('message', function onLiveBlocksRequest(event) {

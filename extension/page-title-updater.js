@@ -560,8 +560,23 @@ if (document.readyState === 'loading') {
 }
 
 // Recent Campaigns panel: background asks whether this tab has unsaved draft changes (same rule as checkUnsavedChanges).
+function saveUnsavedDraftInThisTab() {
+  const nativeButton = document.querySelector('cb-draft-save-button button');
+  const gemButton = document.querySelector('gem-cb-draft-save-button button');
+  const saveButton = nativeButton || gemButton;
+  if (!saveButton || isDraftSaveButtonDisabled(saveButton)) {
+    return { ok: true, started: false };
+  }
+  saveButton.click();
+  return { ok: true, started: true };
+}
+
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg && msg.action === "gemSaveUnsavedDraft") {
+      sendResponse(saveUnsavedDraftInThisTab());
+      return true;
+    }
     if (!msg || msg.action !== "gemQueryUnsavedDraft") return;
     sendResponse({
       ok: true,

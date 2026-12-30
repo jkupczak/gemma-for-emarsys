@@ -10,10 +10,13 @@ console.log('[Gem] gem-check.js loaded');
   const SKELETON_RESPONSE = 'gem-draft-skeleton-response';
   const LIVE_SKELETON_TIMEOUT_MS = 5000;
   const CHECK_NAV_ID = 'gem-nav-check-item';
+  const GEMMA_CHECK_TITLE_ICON_SVG_FALLBACK =
+    '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="currentColor" aria-hidden="true"><path d="m424-296 282-282-56-56-226 226-114-114-56 56 170 170Zm56 216q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>';
   const ROWS_STORAGE_KEY = 'gemGemmaCheckHiddenRows';
   const CUSTOM_ROWS_STORAGE_KEY = 'gemGemmaCheckCustomBlockRows';
   const PREFLIGHT_LANGUAGE_ALERTS_KEY = 'gemPreflightLanguageAlertsByCampaignV1';
   const CAMPAIGN_SORT_STORAGE_KEY = 'gemGemmaCheckCampaignSort';
+  const TOKEN_DISPLAY_STORAGE_KEY = 'gemGemmaCheckTokenDisplay';
   const PERS_TOKEN_BLOCK_RE = /\{#\s*pers-token:\d+\s+[^#]+?\s*#\}([\s\S]*?)\{#\s*pers-token:\d+\s*#\}/gi;
   const PERS_TOKEN_TAG_RE = /\{#\s*pers-token:\d+(?:\s+[^#]+?)?\s*#\}/gi;
   const GEM_CHECK_TOKEN_MARK_START = '\uE000';
@@ -31,8 +34,7 @@ console.log('[Gem] gem-check.js loaded');
   let escapeUnsub = null;
   let rowsPickerEl = null;
   let rowsPickerEscapeUnsub = null;
-  let customRowsPickerEl = null;
-  let customRowsPickerEscapeUnsub = null;
+  let backpackModalEl = null;
   /** @type {object[]|null} */
   let lastCheckGroups = null;
   /** @type {Set<string>} */
@@ -57,6 +59,46 @@ console.log('[Gem] gem-check.js loaded');
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function isDeveloperDebugEnabled() {
+    try {
+      if (typeof window.gemIsDebugLoggingEnabled === 'function') {
+        return !!window.gemIsDebugLoggingEnabled();
+      }
+      if (typeof window.GEM_DEBUG === 'boolean') return window.GEM_DEBUG;
+      return localStorage.getItem('gemDebugLogging') === 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function findCheckGroupByTabId(tabIdStr) {
+    const tabId = String(tabIdStr || '').trim();
+    if (!tabId || !lastCheckGroups) return null;
+    return (
+      lastCheckGroups.find((group) => gemCheckRefreshTabId(group) === tabId) || null
+    );
+  }
+
+  function backpackPayloadForGroup(group) {
+    if (!group) return { error: 'Campaign not found in Gemma Check.' };
+    if (!group.ok || !group.campaign) {
+      return {
+        error: group.error || 'Could not read campaign data.',
+        tabId: group.tabId,
+        campaignName: group.campaignName || group.tabTitle || 'Campaign',
+      };
+    }
+    return group.campaign;
+  }
+
+  function formatBackpackJson(value) {
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch (_) {
+      return JSON.stringify({ error: 'Could not serialize backpack JSON.' }, null, 2);
+    }
   }
 
   function isCampaignEditorPage() {
@@ -142,6 +184,37 @@ console.log('[Gem] gem-check.js loaded');
     const map = resolvePreflightCampaignMap(group);
     if (!map || !langKey) return 0;
     return preflightCountFromStorageEntry(map[langKey]);
+  }
+
+  function groupHasPreflightErrors(group) {
+    if (!group) return false;
+    const keys = Array.isArray(group.languageKeys) ? group.languageKeys : [];
+    if (keys.length) {
+      return keys.some((langKey) => getPreflightIssueCount(group, langKey) > 0);
+    }
+    const map = resolvePreflightCampaignMap(group);
+    if (!map || typeof map !== 'object') return false;
+    return Object.keys(map).some((langKey) => preflightCountFromStorageEntry(map[langKey]) > 0);
+  }
+
+  function countVisibleEmailsWithPreflightErrors(groups) {
+    return visibleCheckGroups(groups).filter((group) => groupHasPreflightErrors(group)).length;
+  }
+
+  function preflightWarningText(emailCount) {
+    const count = Math.max(0, Number(emailCount) || 0);
+    if (count === 1) return '1 email in this table has preflight errors.';
+    if (count > 1) return `${count} emails in this table have preflight errors.`;
+    return '';
+  }
+
+  function syncPreflightWarningNotice(groups) {
+    const notice = modalEl && modalEl.querySelector('.gem-gemma-check__preflight-warning');
+    if (!notice) return;
+    const count = groups ? countVisibleEmailsWithPreflightErrors(groups) : 0;
+    const text = preflightWarningText(count);
+    notice.textContent = text;
+    notice.hidden = !text;
   }
 
   function formatBool(value) {
@@ -778,39 +851,115 @@ console.log('[Gem] gem-check.js loaded');
     return list;
   }
 
-  function loadCampaignSortMode() {
+  function normalizeCampaignSortMode(value) {
+    return String(value || 'name').trim() === 'tab-order' ? 'tab-order' : 'name';
+  }
+
+  function normalizeTokenDisplayMode(value) {
+    return String(value || 'label').trim() === 'raw' ? 'raw' : 'label';
+  }
+
+  function loadGemmaCheckViewPrefs() {
     return new Promise((resolve) => {
       campaignSortMode = 'name';
+      tokenDisplayMode = 'label';
       try {
         if (!chrome || !chrome.storage || !chrome.storage.sync) {
-          resolve(campaignSortMode);
+          resolve();
           return;
         }
-        chrome.storage.sync.get({ [CAMPAIGN_SORT_STORAGE_KEY]: 'name' }, (res) => {
-          if (chrome.runtime && chrome.runtime.lastError) {
-            resolve(campaignSortMode);
-            return;
+        chrome.storage.sync.get(
+          {
+            [CAMPAIGN_SORT_STORAGE_KEY]: 'name',
+            [TOKEN_DISPLAY_STORAGE_KEY]: 'label',
+          },
+          (res) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              resolve();
+              return;
+            }
+            campaignSortMode = normalizeCampaignSortMode(res && res[CAMPAIGN_SORT_STORAGE_KEY]);
+            tokenDisplayMode = normalizeTokenDisplayMode(res && res[TOKEN_DISPLAY_STORAGE_KEY]);
+            resolve();
           }
-          const mode = String((res && res[CAMPAIGN_SORT_STORAGE_KEY]) || 'name').trim();
-          campaignSortMode = mode === 'tab-order' ? 'tab-order' : 'name';
-          resolve(campaignSortMode);
-        });
+        );
       } catch (_) {
-        resolve(campaignSortMode);
+        resolve();
       }
     });
   }
 
-  function saveCampaignSortMode() {
+  function saveGemmaCheckViewPref(key, value) {
     try {
       if (chrome && chrome.storage && chrome.storage.sync) {
-        chrome.storage.sync.set({ [CAMPAIGN_SORT_STORAGE_KEY]: campaignSortMode });
+        chrome.storage.sync.set({ [key]: value });
       }
     } catch (_) {}
   }
 
+  function applyGemmaCheckViewPrefsFromStorage(changes, area) {
+    if (area !== 'sync' || !changes) return;
+    let changed = false;
+    if (changes[CAMPAIGN_SORT_STORAGE_KEY]) {
+      const next = normalizeCampaignSortMode(changes[CAMPAIGN_SORT_STORAGE_KEY].newValue);
+      if (next !== campaignSortMode) {
+        campaignSortMode = next;
+        changed = true;
+      }
+    }
+    if (changes[TOKEN_DISPLAY_STORAGE_KEY]) {
+      const next = normalizeTokenDisplayMode(changes[TOKEN_DISPLAY_STORAGE_KEY].newValue);
+      if (next !== tokenDisplayMode) {
+        tokenDisplayMode = next;
+        changed = true;
+      }
+    }
+    if (!changed || !modalOpen) return;
+    updateCampaignSortToggleUi();
+    updateTokenDisplayToggleUi();
+    if (lastCheckGroups) renderTableFromCache();
+  }
+
   function campaignSortModeLabel(mode) {
     return mode === 'tab-order' ? 'Tab order' : 'A–Z';
+  }
+
+  function countVisibleEmails(groups) {
+    return visibleCheckGroups(groups).reduce((sum, group) => {
+      const keys = Array.isArray(group.languageKeys) ? group.languageKeys : [];
+      if (!group.ok || !keys.length) return sum + 1;
+      return sum + keys.length;
+    }, 0);
+  }
+
+  function headerSummaryText(groups) {
+    const visible = visibleCheckGroups(groups);
+    const emailCount = countVisibleEmails(groups);
+    const campaignCount = visible.length;
+    const languages = new Set();
+    visible.forEach((group) => {
+      (Array.isArray(group.languageKeys) ? group.languageKeys : []).forEach((langKey) => {
+        const key = String(langKey || '').trim();
+        if (key) languages.add(key);
+      });
+    });
+    const languageCount = languages.size;
+    const emailLabel = emailCount === 1 ? 'email' : 'emails';
+    const campaignLabel = campaignCount === 1 ? 'campaign' : 'campaigns';
+    const languageLabel = languageCount === 1 ? 'language' : 'languages';
+    return `${emailCount} ${emailLabel} (${campaignCount} ${campaignLabel}, ${languageCount} ${languageLabel})`;
+  }
+
+  function syncHeaderSummary(groups) {
+    const summary = modalEl && modalEl.querySelector('.gem-gemma-check__summary');
+    if (!summary) return;
+    if (!groups) {
+      summary.hidden = true;
+      summary.textContent = '';
+      return;
+    }
+    summary.textContent = headerSummaryText(groups);
+    summary.hidden = false;
   }
 
   function updateCampaignSortToggleUi() {
@@ -826,7 +975,7 @@ console.log('[Gem] gem-check.js loaded');
 
   function toggleCampaignSortMode() {
     campaignSortMode = campaignSortMode === 'tab-order' ? 'name' : 'tab-order';
-    saveCampaignSortMode();
+    saveGemmaCheckViewPref(CAMPAIGN_SORT_STORAGE_KEY, campaignSortMode);
     updateCampaignSortToggleUi();
     renderTableFromCache();
   }
@@ -844,6 +993,7 @@ console.log('[Gem] gem-check.js loaded');
 
   function toggleTokenDisplayMode() {
     tokenDisplayMode = tokenDisplayMode === 'raw' ? 'label' : 'raw';
+    saveGemmaCheckViewPref(TOKEN_DISPLAY_STORAGE_KEY, tokenDisplayMode);
     updateTokenDisplayToggleUi();
     renderTableFromCache();
   }
@@ -913,7 +1063,7 @@ console.log('[Gem] gem-check.js loaded');
         if (!id || map[id]) return;
         const displayName = String(
           cfg.display_name != null ? cfg.display_name : cfg.displayName || ''
-        ).trim();
+        );
         if (displayName) map[id] = displayName;
       });
     });
@@ -1049,6 +1199,79 @@ console.log('[Gem] gem-check.js loaded');
     );
   }
 
+  function closeBackpackModal() {
+    if (backpackModalEl) {
+      if (typeof window.gemLayerRelease === 'function') {
+        window.gemLayerRelease(backpackModalEl);
+      }
+      backpackModalEl.remove();
+      backpackModalEl = null;
+    }
+  }
+
+  function openBackpackModal(group) {
+    if (!modalEl) return;
+    closeCampaignHeadMenu();
+    closeBackpackModal();
+    const panel = modalEl.querySelector('.gem-gemma-check__panel');
+    if (!panel) return;
+
+    const campaignName = gemCheckGroupDisplayName(group);
+    const jsonText = formatBackpackJson(backpackPayloadForGroup(group));
+
+    backpackModalEl = document.createElement('div');
+    backpackModalEl.className = 'gem-gemma-check__backpack-modal gem-welcome-modal';
+    backpackModalEl.setAttribute('role', 'dialog');
+    backpackModalEl.setAttribute('aria-modal', 'true');
+    backpackModalEl.setAttribute('aria-label', 'Campaign backpack');
+
+    backpackModalEl.innerHTML =
+      '<div class="gem-gemma-check__backpack-panel gem-welcome-modal__panel">' +
+      '<header class="gem-gemma-check__backpack-header">' +
+      '<div class="gem-gemma-check__backpack-header-text">' +
+      '<h3 class="gem-gemma-check__backpack-title">Campaign backpack</h3>' +
+      `<p class="gem-gemma-check__backpack-subtitle">${escapeHtml(campaignName)}</p>` +
+      '</div>' +
+      '<button type="button" class="e-btn e-btn-borderless e-btn-onlyicon gem-gemma-check__backpack-close" aria-label="Close backpack" title="Close">✕</button>' +
+      '</header>' +
+      `<pre class="gem-gemma-check__backpack-json gem-scrollable">${escapeHtml(jsonText)}</pre>` +
+      '<footer class="gem-gemma-check__backpack-footer">' +
+      '<button type="button" class="e-btn gem-gemma-check__backpack-copy">Copy JSON</button>' +
+      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__backpack-done">Close</button>' +
+      '</footer>' +
+      '</div>';
+
+    const close = () => closeBackpackModal();
+    backpackModalEl.addEventListener('click', (event) => {
+      if (event.target === backpackModalEl) close();
+    });
+    backpackModalEl.querySelector('.gem-gemma-check__backpack-close')?.addEventListener('click', close);
+    backpackModalEl.querySelector('.gem-gemma-check__backpack-done')?.addEventListener('click', close);
+    backpackModalEl.querySelector('.gem-gemma-check__backpack-copy')?.addEventListener('click', async () => {
+      const pre = backpackModalEl.querySelector('.gem-gemma-check__backpack-json');
+      const text = pre ? pre.textContent : jsonText;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          throw new Error('clipboard_unavailable');
+        }
+        if (typeof window.gemShowToast === 'function') {
+          window.gemShowToast('Copied backpack JSON.', { type: 'success', durationMs: 1800 });
+        }
+      } catch (_) {
+        if (typeof window.gemShowToast === 'function') {
+          window.gemShowToast('Could not copy JSON to the clipboard.', { type: 'error' });
+        }
+      }
+    });
+
+    panel.appendChild(backpackModalEl);
+    if (typeof window.gemLayerRaise === 'function') {
+      window.gemLayerRaise(backpackModalEl, { tier: 'modal' });
+    }
+  }
+
   function closeCampaignHeadMenu() {
     if (campaignHeadMenuDismiss) {
       document.removeEventListener('click', campaignHeadMenuDismiss, true);
@@ -1100,6 +1323,23 @@ console.log('[Gem] gem-check.js loaded');
       });
     }
     menu.appendChild(item);
+
+    if (isDeveloperDebugEnabled()) {
+      const backpackItem = document.createElement('button');
+      backpackItem.type = 'button';
+      backpackItem.className = 'gem-overflow-menu-item';
+      backpackItem.setAttribute('role', 'menuitem');
+      backpackItem.textContent = 'See backpack';
+      backpackItem.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        closeCampaignHeadMenu();
+        const group = findCheckGroupByTabId(tabId);
+        openBackpackModal(group || { tabId, campaignName: anchorTh.textContent || 'Campaign', ok: false });
+      });
+      menu.appendChild(backpackItem);
+    }
+
     menu.addEventListener('mousedown', (event) => {
       event.stopPropagation();
     });
@@ -1442,6 +1682,14 @@ console.log('[Gem] gem-check.js loaded');
             const he = groupEndBoundaryClass(col.groupIndex, groupCount);
             if (he) tdClasses.push(he);
           }
+          if (
+            def.id === 'preflight-errors' &&
+            !col.error &&
+            col.group.ok &&
+            getPreflightIssueCount(col.group, col.langKey) > 0
+          ) {
+            tdClasses.push('gem-gemma-check__cell-preflight-error');
+          }
           body += `<td${tdClasses.length ? ` class="${tdClasses.join(' ')}"` : ''}>${def.render(col)}</td>`;
         });
       }
@@ -1469,11 +1717,68 @@ console.log('[Gem] gem-check.js loaded');
   }
 
   const CELL_MATCH_HOVER_CLASS = 'gem-gemma-check__cell-match-hover';
+  const CELL_MATCH_DIM_CLASS = 'gem-gemma-check__cell-match-dim';
 
   function normalizeCellMatchKey(cell) {
     return String(cell.textContent || '')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  function countMatchingCheckCells(root, key) {
+    if (!root || !key) return 0;
+    let count = 0;
+    root.querySelectorAll('tbody tr.gem-gemma-check__data-row td').forEach((td) => {
+      if (normalizeCellMatchKey(td) === key) count += 1;
+    });
+    return count;
+  }
+
+  function getOrCreateMatchCountBadge(modalRoot) {
+    const panel = modalRoot && modalRoot.querySelector('.gem-gemma-check__panel');
+    if (!panel) return null;
+    let badge = panel.querySelector('.gem-gemma-check__match-count');
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.className = 'gem-gemma-check__match-count';
+      badge.hidden = true;
+      badge.setAttribute('aria-hidden', 'true');
+      panel.appendChild(badge);
+    }
+    return badge;
+  }
+
+  function hideMatchCountBadge(modalRoot) {
+    const badge = modalRoot && modalRoot.querySelector('.gem-gemma-check__match-count');
+    if (!badge) return;
+    badge.hidden = true;
+    badge.textContent = '';
+  }
+
+  function positionMatchCountBadge(badge, event) {
+    if (!badge || !event) return;
+    const offsetX = 20;
+    const offsetY = -10;
+    const width = badge.offsetWidth || 22;
+    const height = badge.offsetHeight || 22;
+    let left = event.clientX + offsetX;
+    let top = event.clientY - offsetY - height;
+    if (left + width > window.innerWidth - 4) left = Math.max(4, event.clientX - offsetX - width);
+    if (top < 4) top = event.clientY + offsetY;
+    badge.style.left = `${Math.round(left)}px`;
+    badge.style.top = `${Math.round(top)}px`;
+  }
+
+  function showMatchCountBadge(modalRoot, count, event) {
+    const badge = getOrCreateMatchCountBadge(modalRoot);
+    if (!badge) return;
+    if (!count || count < 2) {
+      hideMatchCountBadge(modalRoot);
+      return;
+    }
+    badge.textContent = String(count);
+    badge.hidden = false;
+    positionMatchCountBadge(badge, event);
   }
 
   async function refreshGemmaCheckGroup(tabIdStr, triggerBtn) {
@@ -1566,54 +1871,68 @@ console.log('[Gem] gem-check.js loaded');
     if (!wrap) return;
 
     let highlightedCells = [];
+    let dimmedCells = [];
     let activeMatchKey = null;
 
     const clearCellMatchHover = () => {
       highlightedCells.forEach((el) => el.classList.remove(CELL_MATCH_HOVER_CLASS));
+      dimmedCells.forEach((el) => el.classList.remove(CELL_MATCH_DIM_CLASS));
       highlightedCells = [];
+      dimmedCells = [];
       activeMatchKey = null;
+      hideMatchCountBadge(modalRoot);
     };
 
-    const applyCellMatchHover = (key) => {
+    const applyCellMatchHover = (key, hoveredCell) => {
       const table = wrap.querySelector('.gem-gemma-check__table');
-      if (!table) return;
+      if (!table) return 0;
       const matches = [];
       table.querySelectorAll('tbody tr.gem-gemma-check__data-row td').forEach((td) => {
         if (normalizeCellMatchKey(td) === key) matches.push(td);
       });
-      if (matches.length < 2) return;
+      if (matches.length < 2) return matches.length;
       activeMatchKey = key;
       highlightedCells = matches;
       matches.forEach((td) => td.classList.add(CELL_MATCH_HOVER_CLASS));
+      const row = hoveredCell && hoveredCell.closest('tr.gem-gemma-check__data-row');
+      if (row) {
+        row.querySelectorAll('td').forEach((td) => {
+          if (td.classList.contains(CELL_MATCH_HOVER_CLASS)) return;
+          td.classList.add(CELL_MATCH_DIM_CLASS);
+          dimmedCells.push(td);
+        });
+      }
+      return matches.length;
     };
 
     wrap.addEventListener('mouseover', (event) => {
       const td = event.target.closest('tbody tr.gem-gemma-check__data-row td');
       if (!td || !wrap.contains(td)) {
-        if (activeMatchKey) clearCellMatchHover();
+        clearCellMatchHover();
         return;
       }
       const key = normalizeCellMatchKey(td);
-      if (key === activeMatchKey) return;
+      if (key === activeMatchKey) {
+        showMatchCountBadge(modalRoot, highlightedCells.length || countMatchingCheckCells(wrap, key), event);
+        return;
+      }
       clearCellMatchHover();
       if (!key) return;
-      applyCellMatchHover(key);
+      const matchCount = applyCellMatchHover(key, td);
+      showMatchCountBadge(modalRoot, matchCount, event);
+    });
+
+    wrap.addEventListener('mousemove', (event) => {
+      const badge = modalRoot.querySelector('.gem-gemma-check__match-count');
+      if (!badge || badge.hidden) return;
+      const td = event.target.closest('tbody tr.gem-gemma-check__data-row td');
+      if (!td || !wrap.contains(td)) return;
+      positionMatchCountBadge(badge, event);
     });
 
     wrap.addEventListener('mouseleave', () => {
       clearCellMatchHover();
     });
-  }
-
-  function syncStickyHeaderOffsets() {
-    if (!modalEl) return;
-    const table = modalEl.querySelector('.gem-gemma-check__table');
-    const headRow = table && table.querySelector('thead tr:first-child');
-    if (!table || !headRow) return;
-    const height = Math.ceil(headRow.getBoundingClientRect().height);
-    if (height > 0) {
-      table.style.setProperty('--gem-check-head-row2-top', `${height}px`);
-    }
   }
 
   function renderTableFromCache() {
@@ -1622,24 +1941,28 @@ console.log('[Gem] gem-check.js loaded');
     if (!visibleCheckGroups(lastCheckGroups).length) {
       const hiddenOnly =
         lastCheckGroups.length > 0 && hiddenCheckTabIds.size > 0;
+      syncHeaderSummary(lastCheckGroups);
+      syncPreflightWarningNotice(null);
       setModalBodyHtml(
         hiddenOnly
           ? '<p class="gem-gemma-check__empty">All campaigns are hidden. Close Gemma Check and open it again to restore the list.</p>'
           : '<p class="gem-gemma-check__empty">No campaign data to display.</p>'
       );
+      modalEl?.querySelector('.gem-gemma-check__body')?.classList.add('gem-gemma-check__body--status');
       return;
     }
     const html = buildTableHtml(lastCheckGroups);
+    syncHeaderSummary(lastCheckGroups);
+    syncPreflightWarningNotice(lastCheckGroups);
     setModalBodyHtml(html || '<p class="gem-gemma-check__empty">No campaign data to display.</p>');
+    if (!html) {
+      modalEl?.querySelector('.gem-gemma-check__body')?.classList.add('gem-gemma-check__body--status');
+    }
     if (html && modalEl) {
       bindGemmaCheckCellMatchHover(modalEl);
       bindGemmaCheckRefreshButtons(modalEl);
       bindGemmaCheckCampaignHeadActions(modalEl);
     }
-    requestAnimationFrame(() => {
-      syncStickyHeaderOffsets();
-      requestAnimationFrame(syncStickyHeaderOffsets);
-    });
   }
 
   function closeRowsPicker() {
@@ -1653,20 +1976,8 @@ console.log('[Gem] gem-check.js loaded');
     }
   }
 
-  function openRowsPicker() {
-    if (!modalEl) return;
-    closeCustomRowsPicker();
-    closeRowsPicker();
-    const panel = modalEl.querySelector('.gem-gemma-check__panel');
-    if (!panel) return;
-
+  function renderVisibleRowsListHtml() {
     const rowDefs = getRowDefsForPicker();
-    rowsPickerEl = document.createElement('div');
-    rowsPickerEl.className = 'gem-gemma-check__rows-modal gem-welcome-modal';
-    rowsPickerEl.setAttribute('role', 'dialog');
-    rowsPickerEl.setAttribute('aria-modal', 'true');
-    rowsPickerEl.setAttribute('aria-label', 'Visible rows');
-
     let pickerLastSection = null;
     const listParts = [];
     rowDefs.forEach((def) => {
@@ -1686,24 +1997,14 @@ console.log('[Gem] gem-check.js loaded');
           '</label>'
       );
     });
-    const listHtml = listParts.join('');
+    return listParts.join('');
+  }
 
-    rowsPickerEl.innerHTML =
-      '<div class="gem-gemma-check__rows-panel gem-welcome-modal__panel">' +
-      '<header class="gem-gemma-check__rows-header">' +
-      '<h3 class="gem-gemma-check__rows-title">Visible rows</h3>' +
-      '</header>' +
-      `<div class="gem-gemma-check__rows-list gem-scrollable">${listHtml}</div>` +
-      '<footer class="gem-gemma-check__rows-footer">' +
-      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__rows-done">Done</button>' +
-      '</footer>' +
-      '</div>';
-
-    rowsPickerEl.addEventListener('click', (e) => {
-      if (e.target === rowsPickerEl) closeRowsPicker();
-    });
-    rowsPickerEl.querySelector('.gem-gemma-check__rows-done')?.addEventListener('click', () => closeRowsPicker());
-    rowsPickerEl.querySelectorAll('input[data-row-id]').forEach((input) => {
+  function bindVisibleRowsList(root) {
+    if (!root) return;
+    root.querySelectorAll('input[data-row-id]').forEach((input) => {
+      if (input._gemRowVisibilityBound) return;
+      input._gemRowVisibilityBound = true;
       input.addEventListener('change', () => {
         const rowId = String(input.getAttribute('data-row-id') || '').trim();
         if (!rowId) return;
@@ -1713,21 +2014,76 @@ console.log('[Gem] gem-check.js loaded');
         renderTableFromCache();
       });
     });
+  }
+
+  function refreshVisibleRowsList(root) {
+    const host = root && root.querySelector('.gem-gemma-check__visible-rows-list');
+    if (!host) return;
+    host.innerHTML = renderVisibleRowsListHtml();
+    bindVisibleRowsList(root);
+  }
+
+  function openEditRowsPicker() {
+    if (!modalEl) return;
+    closeRowsPicker();
+    const panel = modalEl.querySelector('.gem-gemma-check__panel');
+    if (!panel) return;
+
+    rowsPickerEl = document.createElement('div');
+    rowsPickerEl.className = 'gem-gemma-check__rows-modal gem-welcome-modal';
+    rowsPickerEl.setAttribute('role', 'dialog');
+    rowsPickerEl.setAttribute('aria-modal', 'true');
+    rowsPickerEl.setAttribute('aria-label', 'Edit rows');
+
+    rowsPickerEl.innerHTML =
+      '<div class="gem-gemma-check__rows-panel gem-gemma-check__edit-rows-panel gem-welcome-modal__panel">' +
+      '<header class="gem-gemma-check__rows-header">' +
+      '<h3 class="gem-gemma-check__rows-title">Edit rows</h3>' +
+      '</header>' +
+      '<div class="gem-gemma-check__rows-list gem-gemma-check__edit-rows-body">' +
+      '<section class="gem-gemma-check__edit-rows-column gem-scrollable">' +
+      '<p class="gem-gemma-check__edit-rows-section-title">Visible rows</p>' +
+      `<div class="gem-gemma-check__visible-rows-list">${renderVisibleRowsListHtml()}</div>` +
+      '</section>' +
+      '<section class="gem-gemma-check__edit-rows-column gem-gemma-check__edit-rows-custom gem-scrollable">' +
+      '<p class="gem-gemma-check__edit-rows-section-title">Custom rows</p>' +
+      '<p class="gem-gemma-check__custom-intro">Pull a field from block <code>content</code> by matching each block’s <code>template</code> id in every language. If several blocks use that template in one email, their values are listed in one cell.</p>' +
+      '<div class="gem-gemma-check__custom-form">' +
+      '<p class="gem-gemma-check__custom-error" hidden></p>' +
+      '<div class="gem-gemma-check__custom-field">' +
+      '<label for="gem-gemma-check-custom-label">Row label</label>' +
+      '<input id="gem-gemma-check-custom-label" class="e-input variables-editor-input gem-gemma-check__custom-label" type="text" autocomplete="off" placeholder="Fine print" />' +
+      '</div>' +
+      '<div class="gem-gemma-check__custom-field">' +
+      '<label for="gem-gemma-check-custom-template">Block <code>template</code></label>' +
+      '<input id="gem-gemma-check-custom-template" class="e-input variables-editor-input gem-gemma-check__custom-block-template" type="text" autocomplete="off" placeholder="65cfdc987179ca9e85000002" spellcheck="false" />' +
+      '</div>' +
+      '<div class="gem-gemma-check__custom-field">' +
+      '<label for="gem-gemma-check-custom-path">Content path</label>' +
+      '<input id="gem-gemma-check-custom-path" class="e-input variables-editor-input gem-gemma-check__custom-content-path" type="text" autocomplete="off" placeholder=\'content["fine print"].value\' spellcheck="false" />' +
+      '<span class="gem-gemma-check__custom-field-hint">Path is resolved on each block object, starting at <code>content</code>.</span>' +
+      '</div>' +
+      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__custom-add">Add row</button>' +
+      '</div>' +
+      '<p class="gem-gemma-check__custom-saved-title">Saved custom rows</p>' +
+      `<div class="gem-gemma-check__custom-saved-list">${renderCustomRowsSavedListHtml()}</div>` +
+      '</section>' +
+      '</div>' +
+      '<footer class="gem-gemma-check__rows-footer">' +
+      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__rows-done">Done</button>' +
+      '</footer>' +
+      '</div>';
+
+    rowsPickerEl.addEventListener('click', (e) => {
+      if (e.target === rowsPickerEl) closeRowsPicker();
+    });
+    rowsPickerEl.querySelector('.gem-gemma-check__rows-done')?.addEventListener('click', () => closeRowsPicker());
+    bindVisibleRowsList(rowsPickerEl);
+    bindCustomRowsPickerForm(rowsPickerEl);
 
     panel.appendChild(rowsPickerEl);
     if (typeof window.gemLayerRaise === 'function') {
       window.gemLayerRaise(rowsPickerEl, { tier: 'modal' });
-    }
-  }
-
-  function closeCustomRowsPicker() {
-    if (customRowsPickerEscapeUnsub) {
-      customRowsPickerEscapeUnsub();
-      customRowsPickerEscapeUnsub = null;
-    }
-    if (customRowsPickerEl) {
-      customRowsPickerEl.remove();
-      customRowsPickerEl = null;
     }
   }
 
@@ -1799,6 +2155,7 @@ console.log('[Gem] gem-check.js loaded');
       if (pathInput) pathInput.value = '';
       if (savedHost) savedHost.innerHTML = renderCustomRowsSavedListHtml();
       bindCustomRowsPickerRemove(root);
+      refreshVisibleRowsList(root);
       renderTableFromCache();
     });
 
@@ -1821,68 +2178,15 @@ console.log('[Gem] gem-check.js loaded');
         const savedHost = root.querySelector('.gem-gemma-check__custom-saved-list');
         if (savedHost) savedHost.innerHTML = renderCustomRowsSavedListHtml();
         bindCustomRowsPickerRemove(root);
+        refreshVisibleRowsList(root);
         renderTableFromCache();
       });
     });
   }
 
-  function openCustomRowsPicker() {
-    if (!modalEl) return;
-    closeRowsPicker();
-    closeCustomRowsPicker();
-    const panel = modalEl.querySelector('.gem-gemma-check__panel');
-    if (!panel) return;
-
-    customRowsPickerEl = document.createElement('div');
-    customRowsPickerEl.className = 'gem-gemma-check__rows-modal gem-welcome-modal';
-    customRowsPickerEl.setAttribute('role', 'dialog');
-    customRowsPickerEl.setAttribute('aria-modal', 'true');
-    customRowsPickerEl.setAttribute('aria-label', 'Custom rows');
-
-    customRowsPickerEl.innerHTML =
-      '<div class="gem-gemma-check__rows-panel gem-gemma-check__custom-panel gem-welcome-modal__panel">' +
-      '<header class="gem-gemma-check__rows-header">' +
-      '<h3 class="gem-gemma-check__rows-title">Custom rows</h3>' +
-      '</header>' +
-      '<div class="gem-gemma-check__rows-list gem-scrollable">' +
-      '<p class="gem-gemma-check__custom-intro">Pull a field from block <code>content</code> by matching each block’s <code>template</code> id in every language. If several blocks use that template in one email, their values are listed in one cell.</p>' +
-      '<div class="gem-gemma-check__custom-form">' +
-      '<p class="gem-gemma-check__custom-error" hidden></p>' +
-      '<div class="gem-gemma-check__custom-field">' +
-      '<label for="gem-gemma-check-custom-label">Row label</label>' +
-      '<input id="gem-gemma-check-custom-label" class="e-input variables-editor-input gem-gemma-check__custom-label" type="text" autocomplete="off" placeholder="Fine print" />' +
-      '</div>' +
-      '<div class="gem-gemma-check__custom-field">' +
-      '<label for="gem-gemma-check-custom-template">Block <code>template</code></label>' +
-      '<input id="gem-gemma-check-custom-template" class="e-input variables-editor-input gem-gemma-check__custom-block-template" type="text" autocomplete="off" placeholder="65cfdc987179ca9e85000002" spellcheck="false" />' +
-      '</div>' +
-      '<div class="gem-gemma-check__custom-field">' +
-      '<label for="gem-gemma-check-custom-path">Content path</label>' +
-      '<input id="gem-gemma-check-custom-path" class="e-input variables-editor-input gem-gemma-check__custom-content-path" type="text" autocomplete="off" placeholder=\'content["fine print"].value\' spellcheck="false" />' +
-      '<span class="gem-gemma-check__custom-field-hint">Path is resolved on each block object, starting at <code>content</code>.</span>' +
-      '</div>' +
-      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__custom-add">Add row</button>' +
-      '</div>' +
-      '<p class="gem-gemma-check__custom-saved-title">Saved custom rows</p>' +
-      `<div class="gem-gemma-check__custom-saved-list">${renderCustomRowsSavedListHtml()}</div>` +
-      '</div>' +
-      '<footer class="gem-gemma-check__rows-footer">' +
-      '<button type="button" class="e-btn e-btn-primary gem-gemma-check__custom-done">Done</button>' +
-      '</footer>' +
-      '</div>';
-
-    customRowsPickerEl.addEventListener('click', (e) => {
-      if (e.target === customRowsPickerEl) closeCustomRowsPicker();
-    });
-    customRowsPickerEl.querySelector('.gem-gemma-check__custom-done')?.addEventListener('click', () => {
-      closeCustomRowsPicker();
-    });
-    bindCustomRowsPickerForm(customRowsPickerEl);
-
-    panel.appendChild(customRowsPickerEl);
-    if (typeof window.gemLayerRaise === 'function') {
-      window.gemLayerRaise(customRowsPickerEl, { tier: 'modal' });
-    }
+  function gemmaCheckTitleIconSvgHtml() {
+    const gem = window.gemNavMenu;
+    return (gem && gem.GEM_NAV_ICON_SVGS && gem.GEM_NAV_ICON_SVGS.check) || GEMMA_CHECK_TITLE_ICON_SVG_FALLBACK;
   }
 
   function ensureModal() {
@@ -1894,18 +2198,23 @@ console.log('[Gem] gem-check.js loaded');
     modalEl.innerHTML =
       '<div class="gem-gemma-check__panel gem-welcome-modal__panel" role="dialog" aria-modal="true" aria-label="Gemma Check">' +
       '<header class="gem-gemma-check__header">' +
+      '<div class="gem-gemma-check__header-lead">' +
+      '<div class="gem-gemma-check__title-group">' +
+      `<span class="gem-gemma-check__title-icon" aria-hidden="true">${gemmaCheckTitleIconSvgHtml()}</span>` +
       '<h2 class="gem-gemma-check__title">Gemma Check</h2>' +
+      '</div>' +
+      '<p class="gem-gemma-check__summary" hidden></p>' +
+      '</div>' +
       '<div class="gem-gemma-check__header-actions">' +
       '<button type="button" class="e-btn gem-gemma-check__sort-toggle" aria-pressed="false">Sort: A–Z</button>' +
       '<button type="button" class="e-btn gem-gemma-check__token-toggle" aria-pressed="false">Tokens: Labels</button>' +
-      '<button type="button" class="e-btn gem-gemma-check__custom-rows-btn">Custom rows</button>' +
-      '<button type="button" class="e-btn gem-gemma-check__rows-btn">Rows</button>' +
-      '<button type="button" class="e-btn gem-gemma-check__close">Close</button>' +
+      '<button type="button" class="e-btn gem-gemma-check__edit-rows-btn">Edit Rows</button>' +
+      '<button type="button" class="e-btn gem-gemma-check__refresh-all-btn">Refresh</button>' +
+      '<button type="button" class="e-btn e-btn-borderless e-btn-onlyicon gem-gemma-check__close" aria-label="Close" title="Close">✕</button>' +
       '</div>' +
       '</header>' +
-      '<div class="gem-gemma-check__body gem-scrollable">' +
-      '<p class="gem-gemma-check__loading">Reading open campaigns…</p>' +
-      '</div>' +
+      '<div class="gem-gemma-check__preflight-warning" role="status" hidden></div>' +
+      '<div class="gem-gemma-check__body gem-scrollable"></div>' +
       '</div>';
 
     modalEl.addEventListener('click', (e) => {
@@ -1918,10 +2227,12 @@ console.log('[Gem] gem-check.js loaded');
     modalEl.querySelector('.gem-gemma-check__token-toggle')?.addEventListener('click', () => {
       toggleTokenDisplayMode();
     });
-    modalEl.querySelector('.gem-gemma-check__custom-rows-btn')?.addEventListener('click', () =>
-      openCustomRowsPicker()
+    modalEl.querySelector('.gem-gemma-check__edit-rows-btn')?.addEventListener('click', () =>
+      openEditRowsPicker()
     );
-    modalEl.querySelector('.gem-gemma-check__rows-btn')?.addEventListener('click', () => openRowsPicker());
+    modalEl.querySelector('.gem-gemma-check__refresh-all-btn')?.addEventListener('click', () => {
+      void refreshGemmaCheck();
+    });
 
     document.body.appendChild(modalEl);
     return modalEl;
@@ -1929,7 +2240,143 @@ console.log('[Gem] gem-check.js loaded');
 
   function setModalBodyHtml(html) {
     const body = modalEl && modalEl.querySelector('.gem-gemma-check__body');
-    if (body) body.innerHTML = html;
+    if (!body) return;
+    body.classList.remove('gem-gemma-check__body--status');
+    hideMatchCountBadge(modalEl);
+    body.innerHTML = html;
+  }
+
+  /** @type {{ tabId: number, name: string, state: 'reading'|'done'|'failed', isCurrent?: boolean }[]} */
+  let checkLoadCampaigns = [];
+  let checkLoadDone = 0;
+  let checkLoadTotal = 0;
+  let checkLoadPhase = 'finding';
+  let checkLoadSlow = false;
+  let checkLoadTimer = null;
+  let checkCollectInFlight = false;
+  let checkCollectGeneration = 0;
+  /** @type {Record<string, { name: string, ok: boolean }>} */
+  let checkLoadPendingReads = {};
+
+  function clearCheckLoadTimer() {
+    if (checkLoadTimer) {
+      clearTimeout(checkLoadTimer);
+      checkLoadTimer = null;
+    }
+    checkLoadSlow = false;
+  }
+
+  function armCheckLoadSlowTimer() {
+    clearCheckLoadTimer();
+    checkLoadTimer = setTimeout(() => {
+      checkLoadTimer = null;
+      if (!modalOpen || checkLoadPhase === 'unsaved') return;
+      checkLoadSlow = true;
+      renderCheckLoadProgress();
+    }, 4000);
+  }
+
+  function applyCheckLoadRead(tabId, name, ok) {
+    const key = tabId != null ? String(tabId) : '';
+    const row = checkLoadCampaigns.find((campaign) => String(campaign.tabId) === key);
+    if (!row) {
+      if (key) checkLoadPendingReads[key] = { name: String(name || 'Campaign'), ok: !!ok };
+      return;
+    }
+    row.name = String(name || row.name);
+    row.state = ok ? 'done' : 'failed';
+  }
+
+  function syncCheckLoadDone() {
+    checkLoadDone = checkLoadCampaigns.filter((campaign) => campaign.state !== 'reading').length;
+  }
+
+  function renderCheckLoadProgress() {
+    const body = modalEl && modalEl.querySelector('.gem-gemma-check__body');
+    if (!body || !modalOpen) return;
+
+    const total = checkLoadTotal;
+    const done = Math.min(checkLoadDone, total || checkLoadDone);
+    const failed = checkLoadCampaigns.filter((campaign) => campaign.state === 'failed').length;
+    const remaining = Math.max(0, (total || 0) - done);
+    let title = 'Finding open campaigns…';
+    let detail = '';
+    if (checkLoadPhase === 'reading' && total) {
+      title = `Reading ${total} campaign${total === 1 ? '' : 's'}`;
+      detail = `${done} of ${total} read`;
+      if (failed) detail += ` · ${failed} couldn’t be read`;
+      if (checkLoadSlow && remaining) {
+        detail += ` · Still reading ${remaining} campaign${remaining === 1 ? '' : 's'}…`;
+      }
+    } else if (checkLoadPhase === 'unsaved') {
+      title = total ? `Read ${total} campaign${total === 1 ? '' : 's'}` : 'Reading open campaigns…';
+      detail = failed
+        ? `${failed} couldn’t be read · Checking for unsaved changes…`
+        : 'Checking for unsaved changes…';
+    }
+
+    const percent = total ? Math.round((done / total) * 100) : 0;
+    const finding = checkLoadPhase === 'finding';
+    const list = checkLoadCampaigns
+      .map((campaign) => {
+        const stateLabel =
+          campaign.state === 'done' ? 'Read' : campaign.state === 'failed' ? 'Couldn’t read' : 'Reading…';
+        const current = campaign.isCurrent
+          ? ' <span class="gem-gemma-check__progress-current">This tab</span>'
+          : '';
+        return (
+          `<li class="gem-gemma-check__progress-item gem-gemma-check__progress-item--${campaign.state}">` +
+          `<span class="gem-gemma-check__progress-name">${escapeHtml(campaign.name)}${current}</span>` +
+          `<span class="gem-gemma-check__progress-state">${stateLabel}</span>` +
+          '</li>'
+        );
+      })
+      .join('');
+
+    body.classList.add('gem-gemma-check__body--status');
+    body.innerHTML =
+      '<div class="gem-gemma-check__progress" role="status" aria-live="polite">' +
+      `<p class="gem-gemma-check__progress-title">${escapeHtml(title)}</p>` +
+      (detail ? `<p class="gem-gemma-check__progress-detail">${escapeHtml(detail)}</p>` : '') +
+      (finding || total
+        ? `<div class="gem-gemma-check__progress-track" aria-hidden="true"><div class="gem-gemma-check__progress-bar${
+            finding ? ' gem-gemma-check__progress-bar--indeterminate' : ''
+          }" style="width:${finding ? 35 : percent}%"></div></div>`
+        : '') +
+      (list ? `<ul class="gem-gemma-check__progress-list">${list}</ul>` : '') +
+      '</div>';
+  }
+
+  function onCheckCollectProgress(msg) {
+    if (!modalOpen || !msg || msg.action !== 'gemCheckCollectProgress') return;
+    if (msg.phase === 'listed') {
+      checkLoadPhase = 'reading';
+      checkLoadTotal = Number(msg.total) || 0;
+      checkLoadCampaigns = (Array.isArray(msg.campaigns) ? msg.campaigns : []).map((campaign) => ({
+        tabId: campaign.tabId,
+        name: String(campaign.name || 'Campaign'),
+        state: 'reading',
+        isCurrent: !!campaign.isCurrent,
+      }));
+      Object.keys(checkLoadPendingReads).forEach((tabId) => {
+        const pending = checkLoadPendingReads[tabId];
+        applyCheckLoadRead(tabId, pending.name, pending.ok);
+      });
+      checkLoadPendingReads = {};
+      syncCheckLoadDone();
+      armCheckLoadSlowTimer();
+    } else if (msg.phase === 'read') {
+      checkLoadPhase = 'reading';
+      checkLoadTotal = Number(msg.total) || checkLoadTotal;
+      applyCheckLoadRead(msg.tabId, msg.name, msg.ok);
+      syncCheckLoadDone();
+      if (Number.isFinite(Number(msg.done))) checkLoadDone = Math.max(checkLoadDone, Number(msg.done) || 0);
+    } else if (msg.phase === 'unsaved') {
+      checkLoadPhase = 'unsaved';
+      checkLoadDone = checkLoadTotal;
+      clearCheckLoadTimer();
+    }
+    renderCheckLoadProgress();
   }
 
   function handleGemmaCheckEscapeKey() {
@@ -1937,8 +2384,8 @@ console.log('[Gem] gem-check.js loaded');
       closeCampaignHeadMenu();
       return;
     }
-    if (customRowsPickerEl) {
-      closeCustomRowsPicker();
+    if (backpackModalEl) {
+      closeBackpackModal();
       return;
     }
     if (rowsPickerEl) {
@@ -1951,13 +2398,15 @@ console.log('[Gem] gem-check.js loaded');
   function closeGemmaCheck() {
     if (!modalEl || !modalOpen) return;
     modalOpen = false;
+    checkCollectInFlight = false;
+    checkCollectGeneration += 1;
+    clearCheckLoadTimer();
     closeCampaignHeadMenu();
+    closeBackpackModal();
     closeRowsPicker();
-    closeCustomRowsPicker();
     hiddenCheckTabIds = new Set();
     lastCheckGroups = null;
     lastPreflightByCampaign = null;
-    tokenDisplayMode = 'label';
     if (escapeUnsub) {
       escapeUnsub();
       escapeUnsub = null;
@@ -1969,15 +2418,91 @@ console.log('[Gem] gem-check.js loaded');
     modalEl = null;
   }
 
+  function setGemmaCheckRefreshButtonBusy(busy) {
+    const btn = modalEl && modalEl.querySelector('.gem-gemma-check__refresh-all-btn');
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.textContent = busy ? 'Refreshing…' : 'Refresh';
+  }
+
+  function beginGemmaCheckCollectUi() {
+    checkLoadCampaigns = [];
+    checkLoadDone = 0;
+    checkLoadTotal = 0;
+    checkLoadPhase = 'finding';
+    checkLoadPendingReads = {};
+    clearCheckLoadTimer();
+    syncHeaderSummary(null);
+    syncPreflightWarningNotice(null);
+    setGemmaCheckRefreshButtonBusy(true);
+    renderCheckLoadProgress();
+  }
+
+  function applyGemmaCheckCollectResult(result, preflightByCampaign) {
+    lastPreflightByCampaign = preflightByCampaign;
+    clearCheckLoadTimer();
+    checkCollectInFlight = false;
+    setGemmaCheckRefreshButtonBusy(false);
+    if (!modalOpen) return;
+    if (!result.ok && !(result.groups && result.groups.length)) {
+      lastCheckGroups = null;
+      syncHeaderSummary(null);
+      syncPreflightWarningNotice(null);
+      setModalBodyHtml(
+        `<p class="gem-gemma-check__empty">${escapeHtml(result.error || 'Could not read open campaigns.')}</p>`
+      );
+      modalEl?.querySelector('.gem-gemma-check__body')?.classList.add('gem-gemma-check__body--status');
+      return;
+    }
+
+    const groups = normalizeGroupFields(result.groups);
+    if (!groups.length) {
+      lastCheckGroups = null;
+      syncHeaderSummary(null);
+      syncPreflightWarningNotice(null);
+      setModalBodyHtml(
+        '<p class="gem-gemma-check__empty">No email campaigns are open in Emarsys tabs.</p>'
+      );
+      modalEl?.querySelector('.gem-gemma-check__body')?.classList.add('gem-gemma-check__body--status');
+      return;
+    }
+
+    lastCheckGroups = groups;
+    renderTableFromCache();
+  }
+
+  async function collectAndRenderGemmaCheck() {
+    if (checkCollectInFlight) return;
+    const generation = ++checkCollectGeneration;
+    checkCollectInFlight = true;
+    beginGemmaCheckCollectUi();
+    const [result, preflightByCampaign] = await Promise.all([
+      collectOpenCampaignsFromBackground(),
+      loadPreflightAlertsByCampaign(),
+    ]);
+    if (generation !== checkCollectGeneration || !modalOpen) return;
+    applyGemmaCheckCollectResult(result, preflightByCampaign);
+  }
+
+  async function refreshGemmaCheck() {
+    if (!modalOpen || checkCollectInFlight) return;
+    closeCampaignHeadMenu();
+    closeBackpackModal();
+    closeRowsPicker();
+    hiddenCheckTabIds = new Set();
+    await collectAndRenderGemmaCheck();
+  }
+
   async function openGemmaCheck() {
     ensureModal();
     modalOpen = true;
     hiddenCheckTabIds = new Set();
-    tokenDisplayMode = 'label';
-    await Promise.all([loadHiddenRowIds(), loadCustomBlockRows(), loadCampaignSortMode()]);
+    beginGemmaCheckCollectUi();
+    await Promise.all([loadHiddenRowIds(), loadCustomBlockRows(), loadGemmaCheckViewPrefs()]);
+    if (!modalOpen) return;
     updateCampaignSortToggleUi();
     updateTokenDisplayToggleUi();
-    setModalBodyHtml('<p class="gem-gemma-check__loading">Reading open campaigns…</p>');
+    renderCheckLoadProgress();
 
     if (typeof window.gemLayerRaise === 'function') {
       window.gemLayerRaise(modalEl, { tier: 'modal' });
@@ -1988,28 +2513,7 @@ console.log('[Gem] gem-check.js loaded');
       });
     }
 
-    const [result, preflightByCampaign] = await Promise.all([
-      collectOpenCampaignsFromBackground(),
-      loadPreflightAlertsByCampaign(),
-    ]);
-    lastPreflightByCampaign = preflightByCampaign;
-    if (!result.ok && !(result.groups && result.groups.length)) {
-      setModalBodyHtml(
-        `<p class="gem-gemma-check__empty">${escapeHtml(result.error || 'Could not read open campaigns.')}</p>`
-      );
-      return;
-    }
-
-    const groups = normalizeGroupFields(result.groups);
-    if (!groups.length) {
-      setModalBodyHtml(
-        '<p class="gem-gemma-check__empty">No email campaigns are open in Emarsys tabs.</p>'
-      );
-      return;
-    }
-
-    lastCheckGroups = groups;
-    renderTableFromCache();
+    await collectAndRenderGemmaCheck();
   }
 
   function toggleGemmaCheck() {
@@ -2022,8 +2526,16 @@ console.log('[Gem] gem-check.js loaded');
   window.gemCloseGemmaCheck = closeGemmaCheck;
   window.gemInjectCheckNavItem = injectCheckNavItem;
 
+  if (chrome && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(applyGemmaCheckViewPrefsFromStorage);
+  }
+
   if (chrome && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg && msg.action === 'gemCheckCollectProgress') {
+        onCheckCollectProgress(msg);
+        return;
+      }
       if (!msg || msg.action !== 'gemCheckGetCampaignSnapshot') return;
       void readCampaignSnapshotForTab().then((res) => {
         sendResponse(res);

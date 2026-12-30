@@ -13,8 +13,92 @@
   const COUNT_CLASS = 'gem-subject-char-count';
   const TOKEN_BLOCK_RE =
     /\{# (?:pers-token:1|cond-token:1) [^#]+ #\}[\s\S]*?\{# (?:pers-token:1|cond-token:1) #\}/g;
+  const CLIPBOARD_TOKEN_BLOCK_RE =
+    /\{#\s*(?:pers-token|cond-token):\d+\s+[^#]+?\s*#\}([\s\S]*?)\{#\s*(?:pers-token|cond-token):\d+\s*#\}/gi;
+  const CLIPBOARD_TOKEN_TAG_RE =
+    /\{#\s*(?:pers-token|cond-token):\d+(?:\s+[^#]+?)?\s*#\}/gi;
   const MUSTACHE_RE = /\{\{[\s\S]*?\}\}/g;
   const SCRIPT_TAG_RE = /\{%[\s\S]*?%\}/g;
+
+  function stripEditorTokenMarkersForClipboard(text) {
+    let s = String(text == null ? '' : text);
+    if (!s.includes('pers-token') && !s.includes('cond-token')) return s;
+    let prev;
+    do {
+      prev = s;
+      s = s.replace(CLIPBOARD_TOKEN_BLOCK_RE, function (_full, inner) {
+        return String(inner || '');
+      });
+      s = s.replace(CLIPBOARD_TOKEN_TAG_RE, '');
+    } while (s !== prev);
+    return s;
+  }
+
+  function subjectLineHost() {
+    return document.querySelector(SUBJECT_HOST_SELECTOR);
+  }
+
+  function isSubjectLineFieldNode(node) {
+    const host = subjectLineHost();
+    if (!host || !node) return false;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    return !!(el && host.contains(el));
+  }
+
+  function readSubjectLineSelectedText() {
+    const vceCm = document.querySelector(SUBJECT_VCE_SELECTOR);
+    const cm = resolveSubjectLineCodeMirror(vceCm);
+    if (cm && typeof cm.getSelection === 'function') {
+      try {
+        const selected = String(cm.getSelection() || '');
+        if (selected) return selected;
+      } catch (_) {}
+    }
+    try {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) return String(sel.toString() || '');
+    } catch (_) {}
+    return '';
+  }
+
+  function sanitizeSubjectClipboardEvent(event) {
+    if (!event || !event.clipboardData) return false;
+    const active = document.activeElement;
+    if (!isSubjectLineFieldNode(event.target) && !isSubjectLineFieldNode(active)) return false;
+
+    const raw = readSubjectLineSelectedText();
+    if (!raw) return false;
+    if (!raw.includes('pers-token') && !raw.includes('cond-token')) return false;
+
+    const cleaned = stripEditorTokenMarkersForClipboard(raw);
+    if (cleaned === raw) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.clipboardData.setData('text/plain', cleaned);
+    try {
+      event.clipboardData.setData('text/html', '');
+    } catch (_) {}
+
+    if (event.type === 'cut') {
+      const vceCm = document.querySelector(SUBJECT_VCE_SELECTOR);
+      const cm = resolveSubjectLineCodeMirror(vceCm);
+      if (cm && typeof cm.replaceSelection === 'function') {
+        try {
+          cm.replaceSelection('');
+        } catch (_) {}
+      }
+    }
+    return true;
+  }
+
+  function installSubjectClipboardSanitizer() {
+    if (window.__gemSubjectClipboardSanitizerInstalled) return;
+    window.__gemSubjectClipboardSanitizerInstalled = true;
+    document.addEventListener('copy', sanitizeSubjectClipboardEvent, true);
+    document.addEventListener('cut', sanitizeSubjectClipboardEvent, true);
+    window.gemStripEditorTokenMarkersForClipboard = stripEditorTokenMarkersForClipboard;
+  }
 
   function resolveSubjectLineCodeMirror(vceCm) {
     if (!vceCm) return null;
@@ -241,6 +325,7 @@
   }
 
   function start() {
+    installSubjectClipboardSanitizer();
     scan(document);
 
     const root = document.documentElement || document.body;

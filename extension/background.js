@@ -493,6 +493,19 @@ function sendToTab(tabId, msg) {
 
 const GEM_CHECK_TAB_SNAPSHOT_TIMEOUT_MS = 5000;
 
+function gemCheckNotifyProgress(tabId, payload) {
+  if (tabId == null) return;
+  try {
+    chrome.tabs.sendMessage(tabId, Object.assign({ action: "gemCheckCollectProgress" }, payload), () => {
+      void chrome.runtime.lastError;
+    });
+  } catch (_) {}
+}
+
+function gemCheckTabLabel(tab) {
+  return String((tab && tab.title) || "").trim() || "Campaign";
+}
+
 function gemCheckSendMessageWithTimeout(tabId, payload, timeoutMs) {
   return new Promise((resolve) => {
     let settled = false;
@@ -988,6 +1001,74 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (action === "gemSaveAllUnsavedDrafts") {
+    (async function saveAllUnsavedDrafts() {
+      try {
+        const tabs = await chrome.tabs.query({ url: EMARSYS_TAB_URL_PATTERN });
+        const campaignTabs = tabs.filter((tab) => tab && tab.id != null && bgIsCampaignEditorUrl(tab.url));
+        const tabState = await new Promise((resolve) => {
+          queryTabsCampaignEditorState(
+            campaignTabs.map((tab) => tab.id),
+            resolve
+          );
+        });
+        const unsavedTabs = campaignTabs.filter((tab) => tabState[String(tab.id)] && tabState[String(tab.id)].unsaved);
+        let started = 0;
+        for (let i = 0; i < unsavedTabs.length; i += 1) {
+          const response = await new Promise((resolve) => {
+            chrome.tabs.sendMessage(unsavedTabs[i].id, { action: "gemSaveUnsavedDraft" }, (res) => {
+              if (chrome.runtime.lastError) {
+                resolve(null);
+                return;
+              }
+              resolve(res);
+            });
+          });
+          if (response && response.ok && response.started) started += 1;
+        }
+        sendResponse({ ok: true, unsaved: unsavedTabs.length, started });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          reason: err && err.message ? err.message : "save_all_failed",
+        });
+      }
+    })();
+
+    return true;
+  }
+
+  if (action === "gemBroadcastOpenNavPanel") {
+    const sourceTabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
+    const panel = msg && msg.panel && typeof msg.panel === "object" ? msg.panel : null;
+    if (!panel || (!panel.tabId && !panel.value && !panel.label)) {
+      sendResponse({ ok: false, reason: "missing_panel" });
+      return false;
+    }
+
+    (async function broadcastOpenNavPanel() {
+      try {
+        const tabs = await chrome.tabs.query({ url: EMARSYS_TAB_URL_PATTERN });
+        const targets = tabs.filter(
+          (tab) => tab && tab.id != null && tab.id !== sourceTabId && bgIsCampaignEditorUrl(tab.url)
+        );
+        targets.forEach((tab) => {
+          chrome.tabs.sendMessage(tab.id, { action: "gemOpenNavPanel", panel }, () => {
+            void chrome.runtime.lastError;
+          });
+        });
+        sendResponse({ ok: true, targetCount: targets.length });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          reason: err && err.message ? err.message : "broadcast_failed",
+        });
+      }
+    })();
+
+    return true;
+  }
+
   if (action === "gemBroadcastCampaignEditorLanguage") {
     const languageValue = String(msg.languageValue || "").trim();
     const sourceTabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
@@ -1073,6 +1154,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
+        gemCheckNotifyProgress(senderTabId, {
+          phase: "listed",
+          total: uniqueTabs.length,
+          campaigns: uniqueTabs.map((tab) => ({
+            tabId: tab.id,
+            name: gemCheckTabLabel(tab),
+            isCurrent: senderTabId != null && tab.id === senderTabId,
+          })),
+        });
+
+        let finished = 0;
         const results = await Promise.all(
           uniqueTabs.map(async (tab) => {
             const snapshotRes = await gemCheckSendMessageWithTimeout(
@@ -1081,9 +1173,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               GEM_CHECK_TAB_SNAPSHOT_TIMEOUT_MS
             );
             const isCurrentTab = senderTabId != null && tab.id === senderTabId;
-            return bgGemmaCheckGroupFromTab(tab, snapshotRes, isCurrentTab);
+            const group = bgGemmaCheckGroupFromTab(tab, snapshotRes, isCurrentTab);
+            finished += 1;
+            gemCheckNotifyProgress(senderTabId, {
+              phase: "read",
+              total: uniqueTabs.length,
+              done: finished,
+              tabId: tab.id,
+              name: group.campaignName || gemCheckTabLabel(tab),
+              ok: !!group.ok,
+            });
+            return group;
           })
         );
+
+        gemCheckNotifyProgress(senderTabId, {
+          phase: "unsaved",
+          total: uniqueTabs.length,
+          done: uniqueTabs.length,
+        });
 
         const tabUnsaved = await new Promise((resolve) => {
           queryTabsUnsavedDraftState(

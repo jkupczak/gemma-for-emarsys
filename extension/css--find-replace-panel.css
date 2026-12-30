@@ -105,7 +105,25 @@ gem-find-replace .gem-find-replace-scope {
   margin-bottom: 0;
 }
 
+/* The grid display above would otherwise win over the hidden attribute. */
+gem-find-replace .gem-find-replace-scopes[hidden],
+gem-find-replace [data-mode-only][hidden],
+gem-find-replace .gem-find-replace-undo[hidden] {
+  display: none;
+}
+
+gem-find-replace .gem-find-replace-all-languages,
+gem-find-replace .gem-find-replace-languages-note {
+  grid-column: 1 / -1;
+}
+
+gem-find-replace .gem-find-replace-languages-note {
+  color: var(--token-font-muted, #667085);
+  font-size: 12px;
+}
+
 gem-find-replace .gem-find-replace-find-matches,
+gem-find-replace .gem-find-replace-undo,
 gem-find-replace .gem-find-replace-apply {
   width: 100%;
 }
@@ -210,14 +228,9 @@ gem-find-replace .gem-find-replace-match-results {
   margin-top: 14px;
 }
 
-gem-find-replace .gem-find-replace-match-results-scope,
-gem-find-replace .gem-find-replace-match-results-unavailable {
+gem-find-replace .gem-find-replace-match-results-scope {
   color: var(--token-font-muted, #667085);
   margin-top: 4px;
-}
-
-gem-find-replace .gem-find-replace-match-results-unavailable {
-  color: var(--token-warning-text, #b45309);
 }
 
 gem-find-replace .gem-find-replace-match-locations {
@@ -281,7 +294,7 @@ gem-find-replace .gem-find-replace-replace-preview-summary {
 }
 
 gem-find-replace .gem-find-replace-replace-preview-list {
-  max-height: 240px;
+  max-height: 420px;
   overflow: auto;
 }
 
@@ -317,4 +330,118 @@ gem-find-replace .gem-find-replace-replace-preview-actions {
 
 gem-find-replace .gem-find-replace-replace-preview-actions .e-btn {
   flex: 1;
+}
+
+gem-find-replace .gem-find-replace-modes {
+  margin-top: 0;
+}
+
+gem-find-replace .gem-find-replace-token-title {
+  display: flex;
+  justify-content: space-between;
+}
+
+gem-find-replace .gem-find-replace-link {
+  background: none;
+  border: 0;
+  color: var(--token-font-default);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+
+gem-find-replace .gem-find-replace-token-list {
+  border: 1px solid var(--token-box-default-border);
+  border-radius: 4px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+gem-find-replace .gem-find-replace-token,
+gem-find-replace .gem-find-replace-token-empty {
+  font-size: 13px;
+  margin: 0;
+  padding: 8px;
+}
+
+gem-find-replace .gem-find-replace-token {
+  align-items: flex-start;
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+}
+
+gem-find-replace .gem-find-replace-token + .gem-find-replace-token {
+  border-top: 1px solid var(--token-box-default-border);
+}
+
+gem-find-replace .gem-find-replace-token-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+gem-find-replace .gem-find-replace-token-head {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+gem-find-replace .gem-find-replace-token-name {
+  flex: 1 1 auto;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+gem-find-replace .gem-find-replace-token-chars {
+  color: var(--token-font-muted, #667085);
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+gem-find-replace .gem-find-replace-token-code {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  font-family: var(--token-font-monospace, monospace);
+  font-size: 12px;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  opacity: 0.5;
+}
+
+gem-find-replace .gem-find-replace-token-where,
+gem-find-replace .gem-find-replace-token-empty {
+  color: var(--token-font-muted, #667085);
+}
+
+gem-find-replace .gem-find-replace-token-where {
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+gem-find-replace .gem-find-replace-token-filter,
+gem-find-replace .gem-find-replace-token-choice {
+  box-sizing: border-box;
+  margin-top: 8px;
+  width: 100%;
+}
+
+gem-find-replace .gem-find-replace-token-choice {
+  background: var(--token-box-default-background);
+  border: 1px solid var(--token-box-default-border);
+  border-radius: 4px;
+  color: var(--token-font-default);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px;
 }

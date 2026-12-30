@@ -1354,6 +1354,8 @@ console.log('[Gem] snippet-context-menu.js loaded');
   }
 
   function renderMenuLists() {
+    // Quick-insert shortcuts load tokens without the menu, which may never have been opened.
+    if (!menuEl) return;
     const listEl = menuEl.querySelector('.gem-snippet-ctx-list');
     const q = (menuEl.querySelector('.gem-snippet-ctx-search').value || '').trim().toLowerCase();
     if (q !== lastMenuSearchQuery) {
@@ -1977,6 +1979,15 @@ console.log('[Gem] snippet-context-menu.js loaded');
     return ctx;
   }
 
+  // Focus stays in the preview after an image click; its ALT field is the target then.
+  function getShortcutEditableContext() {
+    const ctx = getActiveEditableContext();
+    if (ctx) return ctx;
+    return typeof window.gemFocusInlineImageAlt === 'function' && window.gemFocusInlineImageAlt()
+      ? getActiveEditableContext()
+      : null;
+  }
+
   function getCaretClientRectInDoc(ctx) {
     if (!ctx) return null;
 
@@ -2117,7 +2128,7 @@ console.log('[Gem] snippet-context-menu.js loaded');
     const digit = getDigitFromEvent(event);
 
     if (digit >= 0 && isDirectInsertChord(event)) {
-      const ctx = getActiveEditableContext();
+      const ctx = getShortcutEditableContext();
       if (!ctx) return;
       event.preventDefault();
       event.stopPropagation();
@@ -2129,7 +2140,7 @@ console.log('[Gem] snippet-context-menu.js loaded');
     }
 
     if (isOpenMenuShortcut(event)) {
-      const ctx = getActiveEditableContext();
+      const ctx = getShortcutEditableContext();
       if (!ctx) return;
       event.preventDefault();
       event.stopPropagation();

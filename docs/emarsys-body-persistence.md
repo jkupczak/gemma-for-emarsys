@@ -44,7 +44,21 @@ Priming dormant editables (hover/focus) is required before editor-level APIs mat
 | Synthetic `vce-plugin-editable-text` events | Plugins not present in light/shadow DOM (`plugins=0`) |
 | Patch `window.__gemContentBlocksSnapshots[…]` | Gemma’s fetch **clone**, not Emarsys’s live object — `changed=1/1` on snapshot only |
 
-## What worked
+## Current approach for Find & Replace: write to the live store
+
+Find & Replace no longer edits the preview. It reads and writes the editor's live store (`state.core.campaign.contents[lang]`), so it works for any language, open or not.
+
+- **Reach the store:** `editorApi()` in `campaign-draft-data.js` (through `VCE.ApiConnector`).
+- **Open language:** `[API]UPDATE_CONTENT`, `[API]CHANGE_SUBJECT` and `[API]CHANGE_PREHEADER`, wrapped in `[APP]START_BATCH` / `[APP]FINISH_BATCH`. These always act on the selected language.
+- **Other languages:** `[UPDATER]UPDATE_MULTILANGUAGE` with the whole campaign. This reloads the preview, and does not add the language to Emarsys's `updatedLocales` list.
+- **Translate mode:** only the open language is offered, because Emarsys saves by `updatedLocales` there.
+- **Overrides:** a field's entry in `__gemBodyFieldOverrides` is deleted once the store has the new text. Otherwise the hook below would paint the old text back.
+- **Tokens:** the Tokens mode finds tokens by name and code in the subject, body and image ALT, and replaces them with another token or with plain text. Preview text is left out, because tokens are not allowed there. A Gemma snippet uses its variant for each area.
+- **Remembered choices:** Text or Tokens, the Search in ticks, and whether All languages was chosen, are kept for the next email. All languages then ticks every language in that email, whatever languages it has. Translate mode still allows only the open language.
+
+Magic Fill and keyword swap still use the override approach below.
+
+## What worked (Magic Fill, keyword swap)
 
 **Per-language field overrides + intercept preview `content` rebuilds.**
 
@@ -70,7 +84,8 @@ We did not teach Emarsys’s backpack to remember. We correct the picture every 
 |---------|--------|
 | Prime / release / surgical sync / `markEmailBodyDirty` | `extension/find-replace-dom-utils.js` |
 | MAIN-world TinyMCE + overrides + `content` hook | `extension/gem-snippet-iframe-bridge.js` |
-| Find & Replace / Magic Fill / keyword swap call sites | `find-replace-panel.js`, `magic-fill-panel.js`, `snippets-tab.js`, `content-block-toolbar.js` |
+| Find & Replace: matching / store reads and writes | `find-replace-backpack.js` / `campaign-draft-data.js` |
+| Magic Fill / keyword swap call sites | `magic-fill-panel.js`, `snippets-tab.js`, `content-block-toolbar.js` |
 | Draft/handshake snapshot cache (not the live model) | `campaign-draft-data.js`, `content-blocks-fetch-bridge.js` |
 | Field merge shape (links / templates) | `campaign-links-data.js` → `mergeBlockContentIntoHtml` |
 
@@ -78,7 +93,8 @@ We did not teach Emarsys’s backpack to remember. We correct the picture every 
 
 - Overrides are **in-page session state** (`window.__gemBodyFieldOverrides`). Full reload clears them unless the durable model or a later draft PUT is also updated.
 - Save/publish may still persist **pre-edit** model values if Emarsys never absorbed the edit into `campaign.contents[lang]…`.
-- Finding Emarsys’s **live** campaign object (same reference the editor uses) remains unsolved; shared `response.json()` was attempted but language switch still used a different store.
+- Magic Fill and keyword swap do not write to the live store yet. Find & Replace does (see above).
+- Not confirmed on the server side: whether a full save keeps a change to a language that is missing from `updatedLocales`.
 - Do not reintroduce full live-DOM dumps into `content` — they break toolbars.
 
 ## Debug log crumbs
@@ -101,4 +117,4 @@ Useful flat lines:
 
 **Screen** = iframe. **Mailbox paste** = `vce-iframes-container[content]`. **Backpack** = `campaign.contents[lang].blocks[].content[field].value`.
 
-Gemma must either update the backpack (live model) or fix the paste when Emarsys rebuilds the screen. The current fix does the latter.
+Gemma must either update the backpack (live model) or fix the paste when Emarsys rebuilds the screen. Find & Replace does the former; Magic Fill and keyword swap do the latter.

@@ -150,13 +150,7 @@ function generateSnippetHTML(name, content) {
   if (window.gemCustEslToken && typeof window.gemCustEslToken.generateSnippetHTML === 'function') {
     return window.gemCustEslToken.generateSnippetHTML(name, content);
   }
-  const encodedTokenContent = JSON.stringify({ script: content })
-    .replace(/%/g, '%25')
-    .replace(/ /g, '%20')
-    .replace(/\{/g, '%7B')
-    .replace(/\|/g, '%7C')
-    .replace(/\}/g, '%7D')
-    .replace(/"/g, '%22');
+  const encodedTokenContent = encodeURI(JSON.stringify({ script: content }));
   return `<span e-token="cust_esl" token-template="%22%3C%25=%20script%20%25%3E%22" token-content="${encodedTokenContent}" token-meta="%7B%7D" class="cbNonEditable" contenteditable="false">${name}</span>`;
 }
 
@@ -1251,6 +1245,11 @@ function tryInsertIntoTextControlViaExecCommand(el, text, selectionStart, select
 
 function notifyEmarsysAfterTextControlInsert(el, { nudgeFocus = false } = {}) {
   if (!el) return;
+  // Gemma's own ALT field saves when it closes, and it closes on blur: don't nudge focus.
+  if (el.closest('#gem-inline-image-alt-editor')) {
+    dispatchTextControlChange(el);
+    return;
+  }
   const doc = el.ownerDocument || document;
   if (typeof window.gemMarkEmarsysTextControlDirty === 'function') {
     window.gemMarkEmarsysTextControlDirty(el);
@@ -2705,9 +2704,11 @@ function gemSnippetInsertLocationForCtx(ctx) {
   if (ctx.type === 'contenteditable') return 'body';
   const el = ctx.type === 'codemirror' ? ctx.cmEl : ctx.element;
   if (!el || typeof el.closest !== 'function') return null;
-  if (el.closest('#subject-line-input')) return 'subject';
+  // The token modal edits a Gemma token that sits in the subject line.
+  if (el.closest('#subject-line-input, #gem-subject-line-token-modal')) return 'subject';
   if (el.closest('cb-preheader')) return 'preheader';
   if (el.closest('cb-conditional-editor')) return 'conditions';
+  if (el.closest('#gem-inline-image-alt-editor')) return 'alt';
   if (el.matches && el.matches('input[placeholder="Image alternative text"]')) return 'alt';
   // Other code editors (e.g. HTML blocks) edit the email body.
   if (ctx.type === 'codemirror') return 'body';

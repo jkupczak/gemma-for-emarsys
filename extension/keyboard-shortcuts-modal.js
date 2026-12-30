@@ -119,6 +119,7 @@
           [`${mod}+Shift+.`, 'Next language version (when language selector is available)'],
           [`${mod}+${altMod}+Shift+,`, 'Previous language in this tab, then sync that locale to other open campaign editors'],
           [`${mod}+${altMod}+Shift+.`, 'Next language in this tab, then sync that locale to other open campaign editors'],
+          [`${mod}+Click`, 'On a campaign nav panel — open that panel on every other open campaign tab'],
           ['Esc', 'Close Gemma modals and panels that support it']
         ])}
 
@@ -126,6 +127,7 @@
           [`${mod}+S`, 'Save the current email'],
           [`${mod}+Shift+V`, 'Paste plain text (bypass Rich Paste formatting)'],
           [`Hold ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Temporarily hide preview overlays (links, Text Hints, ALT text, visibility, editables, preflight text alerts, ESL/personalization token chrome)'],
+          [`Hold ${window.GEM_IS_MAC ? 'Option' : 'Alt'}`, 'Peek through the Compare modal to see the editor behind it'],
           [`Hold ${window.GEM_IS_MAC ? 'Option+Shift' : 'Alt+Shift'}`, 'While peeking: also hide blocks set to “Hide this block” in block targeting'],
           [`Hold ${window.GEM_IS_MAC ? 'Control' : 'Ctrl'}`, 'While peeking: show raw ESL/personalization token code in the desktop preview'],
           [`Hold ${window.GEM_IS_MAC ? 'Control+Option+Shift' : 'Ctrl+Alt+Shift'}`, 'While peeking: hide overlays, simulate targeted block hides, and expand tokens'],

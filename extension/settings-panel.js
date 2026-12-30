@@ -696,6 +696,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
         "gemGemmaCheckHiddenRows",
         "gemGemmaCheckCustomBlockRows",
         "gemGemmaCheckCampaignSort",
+        "gemGemmaCheckTokenDisplay",
       ],
       localKeys: ["gemPreflightLanguageAlertsByCampaignV1"],
     },
@@ -872,6 +873,142 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     });
   }
 
+  function gemFullBackupDownloadFilename() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `gemma-settings-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
+  }
+
+  function downloadTextFile(filename, text, mimeType) {
+    const blob = new Blob([text], { type: mimeType || "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function readBackupFileAsText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(reader.error || new Error("read_failed"));
+      reader.readAsText(file);
+    });
+  }
+
+  function isLikelyBackupJsonFile(file) {
+    if (!file) return false;
+    const name = String(file.name || "");
+    if (/\.json$/i.test(name)) return true;
+    const type = String(file.type || "").toLowerCase();
+    return !type || type.includes("json") || type === "text/plain";
+  }
+
+  async function performFullBackupImport(payload, replaceExisting) {
+    const importedSync = payload.data.sync;
+    const importedLocal = payload.data.local;
+    const importedLocalStorage = payload.data.localStorage;
+
+    if (replaceExisting) {
+      await storageAreaClear(chrome.storage.sync);
+      await storageAreaClear(chrome.storage.local);
+      if (Object.keys(importedSync).length) await storageAreaSet(chrome.storage.sync, importedSync);
+      if (Object.keys(importedLocal).length) await storageAreaSet(chrome.storage.local, importedLocal);
+      writeImportedLocalStorage(importedLocalStorage, true);
+    } else {
+      const [currentSync, currentLocal] = await Promise.all([
+        storageAreaGetAll(chrome.storage.sync),
+        storageAreaGetAll(chrome.storage.local),
+      ]);
+      await storageAreaSet(chrome.storage.sync, { ...currentSync, ...importedSync });
+      await storageAreaSet(chrome.storage.local, { ...currentLocal, ...importedLocal });
+      writeImportedLocalStorage(importedLocalStorage, false);
+    }
+
+    loadSettings();
+    syncThemeSwatchUI(document.getElementById("opt-theme-mode")?.value || "gemma-amethyst");
+  }
+
+  function wireFullBackupImportFilePicker(modal, textarea, loadedFileLabel) {
+    const dropZone = modal.querySelector("#gem-full-backup-import-drop");
+    const fileInput = modal.querySelector("#gem-full-backup-import-file");
+    const pickBtn = modal.querySelector("#gem-full-backup-import-pick-btn");
+    if (!dropZone || !fileInput || !textarea) return;
+
+    const setLoadedLabel = (text) => {
+      if (loadedFileLabel) loadedFileLabel.textContent = text || "";
+    };
+
+    const loadFile = async (file) => {
+      if (!file) return;
+      if (!isLikelyBackupJsonFile(file)) {
+        gemToast("Please choose a .json backup file.", { type: "warn", durationMs: 2600 });
+        return;
+      }
+      try {
+        const text = await readBackupFileAsText(file);
+        textarea.value = text;
+        setLoadedLabel(`Loaded: ${file.name || "backup.json"}`);
+        textarea.focus();
+      } catch (err) {
+        console.error("[Gem] Failed to read backup file:", err);
+        gemToast("Could not read that file. Try another export.", { type: "error", durationMs: 3200 });
+      }
+    };
+
+    pickBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
+      fileInput.click();
+    });
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      if (file) loadFile(file);
+    });
+
+    ["dragenter", "dragover"].forEach((eventName) => {
+      dropZone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add("is-dragover");
+      });
+    });
+
+    ["dragleave", "dragend"].forEach((eventName) => {
+      dropZone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove("is-dragover");
+      });
+    });
+
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone.classList.remove("is-dragover");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) loadFile(file);
+    });
+
+    dropZone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    textarea.addEventListener("input", () => {
+      if (textarea.value.trim()) return;
+      setLoadedLabel("");
+    });
+  }
+
   function showFullBackupExportModal() {
     const modal = document.createElement("div");
     modal.id = "gem-full-backup-export-modal";
@@ -901,9 +1038,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
           `).join("")}
         </div>
         <textarea id="gem-full-backup-export-json" class="gem-scrollable" readonly style="background:var(--token-background-faint); width: 100%; height: 240px; padding: 10px; border: 1px solid var(--token-box-default-border, #e0e0e0); border-radius: 4px; font-family: monospace; font-size: 12px; resize: vertical; margin-bottom: 15px;" placeholder="Select one or more categories, then click Generate JSON."></textarea>
-        <div style="display: flex; gap: 10px; justify-content: flex-end;">
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end;">
           <button id="gem-full-backup-generate-btn" class="e-btn e-btn-primary">Generate JSON</button>
           <button id="gem-full-backup-copy-btn" class="e-btn e-btn-primary">Copy to Clipboard</button>
+          <button id="gem-full-backup-download-btn" class="e-btn e-btn-primary">Download JSON File</button>
           <button id="gem-full-backup-close-btn" class="e-btn">Close</button>
         </div>
       </div>
@@ -914,9 +1052,16 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     const textarea = modal.querySelector("#gem-full-backup-export-json");
     const generateBtn = modal.querySelector("#gem-full-backup-generate-btn");
     const copyBtn = modal.querySelector("#gem-full-backup-copy-btn");
+    const downloadBtn = modal.querySelector("#gem-full-backup-download-btn");
     const checkboxes = Array.from(modal.querySelectorAll(".gem-full-backup-category-checkbox"));
-    if (copyBtn) copyBtn.disabled = true;
-    if (copyBtn) copyBtn.style.opacity = "0.6";
+    const setExportOutputActionsEnabled = (enabled) => {
+      [copyBtn, downloadBtn].forEach((btn) => {
+        if (!btn) return;
+        btn.disabled = !enabled;
+        btn.style.opacity = enabled ? "1" : "0.6";
+      });
+    };
+    setExportOutputActionsEnabled(false);
 
     const updateGenerateState = () => {
       const selectedCount = checkboxes.filter((cb) => cb.checked).length;
@@ -935,8 +1080,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       try {
         const payload = await buildFullBackupPayload(selected);
         if (textarea) textarea.value = JSON.stringify(payload, null, 2);
-        if (copyBtn) copyBtn.disabled = false;
-        if (copyBtn) copyBtn.style.opacity = "1";
+        setExportOutputActionsEnabled(true);
       } catch (err) {
         console.error("[Gem] Failed to build selective full backup payload:", err);
         gemToast("Failed to build full backup. Please try again.", { type: "error", durationMs: 3200 });
@@ -962,6 +1106,21 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       } catch (err) {
         console.error("[Gem] Failed to copy full backup:", err);
         gemToast("Failed to copy to clipboard. Please copy manually.", { type: "error", durationMs: 3200 });
+      }
+    });
+
+    modal.querySelector("#gem-full-backup-download-btn")?.addEventListener("click", () => {
+      if (!textarea) return;
+      if (!textarea.value.trim()) {
+        gemToast("Generate JSON first, then download it.", { type: "warn", durationMs: 2200 });
+        return;
+      }
+      try {
+        downloadTextFile(gemFullBackupDownloadFilename(), textarea.value);
+        gemToast("Backup file downloaded.", { type: "success", durationMs: 2200 });
+      } catch (err) {
+        console.error("[Gem] Failed to download full backup:", err);
+        gemToast("Failed to download file. Try copying JSON instead.", { type: "error", durationMs: 3200 });
       }
     });
 
@@ -994,7 +1153,7 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     modal.innerHTML = `
       <div style="background: var(--token-box-default-background, #ffffff); border-radius: 12px; padding: 20px; max-width: 720px; width: 92%; max-height: 86vh; display: flex; flex-direction: column;">
         <h3 style="margin: 0 0 12px 0; color: var(--token-font-default, #333333);">Import Full Gemma Backup</h3>
-        <p style="margin: 0 0 12px 0; color: var(--token-font-default, #666666); font-size: 14px;">Paste a full backup JSON export. Choose whether to merge it with your current data or replace your current Gemma data entirely.</p>
+        <p style="margin: 0 0 12px 0; color: var(--token-font-default, #666666); font-size: 14px;">Paste backup JSON, or drag-and-drop / choose a <code>.json</code> file from Export Settings. Choose whether to merge with your current data or replace Gemma data entirely.</p>
         <div style="display:flex; align-items:center; gap:10px; margin-bottom: 10px;">
           <label for="gem-full-backup-import-mode" style="font-weight:600; font-size:14px;">Import mode</label>
           <select id="gem-full-backup-import-mode" class="gem-select" style="min-width:200px;">
@@ -1002,7 +1161,14 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
             <option value="replace">Replace existing Gemma data</option>
           </select>
         </div>
-        <textarea id="gem-full-backup-import-json" class="gem-scrollable" placeholder="Paste backup JSON here..." style="background:var(--token-background-faint); width: 100%; height: 260px; padding: 10px; border: 1px solid var(--token-box-default-border, #e0e0e0); border-radius: 4px; font-family: monospace; font-size: 12px; resize: vertical; margin-bottom: 15px;"></textarea>
+        <div id="gem-full-backup-import-drop" class="gem-full-backup-import-drop" tabindex="0">
+          <input id="gem-full-backup-import-file" type="file" accept=".json,application/json" hidden />
+          <p class="gem-full-backup-import-drop__title">Drop a backup JSON file here</p>
+          <p class="gem-full-backup-import-drop__hint">or</p>
+          <button id="gem-full-backup-import-pick-btn" type="button" class="e-btn">Choose file…</button>
+          <p id="gem-full-backup-import-loaded-file" class="gem-full-backup-import-drop__loaded" aria-live="polite"></p>
+        </div>
+        <textarea id="gem-full-backup-import-json" class="gem-scrollable" placeholder="Paste backup JSON here, or load a file above…" style="background:var(--token-background-faint); width: 100%; height: 220px; padding: 10px; border: 1px solid var(--token-box-default-border, #e0e0e0); border-radius: 4px; font-family: monospace; font-size: 12px; resize: vertical; margin-bottom: 15px;"></textarea>
         <div style="display: flex; gap: 10px; justify-content: flex-end;">
           <button id="gem-full-backup-import-btn" style="padding: 8px 16px; background: #10b981; color: white; border: none; border-radius: 4px; cursor: pointer;">Import Backup</button>
           <button id="gem-full-backup-cancel-btn" style="padding: 8px 16px; background: #6b7280; color: white; border: none; border-radius: 4px; cursor: pointer;">Cancel</button>
@@ -1013,6 +1179,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     document.body.appendChild(modal);
     raiseFullBackupModal(modal);
 
+    const textarea = modal.querySelector("#gem-full-backup-import-json");
+    const loadedFileLabel = modal.querySelector("#gem-full-backup-import-loaded-file");
+    wireFullBackupImportFilePicker(modal, textarea, loadedFileLabel);
+
     const closeModal = () => {
       releaseFullBackupModal(modal);
       modal.remove();
@@ -1020,11 +1190,10 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
     modal.querySelector("#gem-full-backup-cancel-btn")?.addEventListener("click", closeModal);
 
     modal.querySelector("#gem-full-backup-import-btn")?.addEventListener("click", async () => {
-      const textarea = modal.querySelector("#gem-full-backup-import-json");
       const modeSelect = modal.querySelector("#gem-full-backup-import-mode");
       const raw = textarea && textarea.value ? textarea.value.trim() : "";
       if (!raw) {
-        gemToast("Please paste backup JSON to import.", { type: "warn", durationMs: 2200 });
+        gemToast("Paste backup JSON or load a .json file to import.", { type: "warn", durationMs: 2200 });
         return;
       }
 
@@ -1043,29 +1212,9 @@ window.DEFAULT_HIGHLIGHT_TERMS = {};
       }
 
       const replaceExisting = !!(modeSelect && modeSelect.value === "replace");
-      const importedSync = payload.data.sync;
-      const importedLocal = payload.data.local;
-      const importedLocalStorage = payload.data.localStorage;
 
       try {
-        if (replaceExisting) {
-          await storageAreaClear(chrome.storage.sync);
-          await storageAreaClear(chrome.storage.local);
-          if (Object.keys(importedSync).length) await storageAreaSet(chrome.storage.sync, importedSync);
-          if (Object.keys(importedLocal).length) await storageAreaSet(chrome.storage.local, importedLocal);
-          writeImportedLocalStorage(importedLocalStorage, true);
-        } else {
-          const [currentSync, currentLocal] = await Promise.all([
-            storageAreaGetAll(chrome.storage.sync),
-            storageAreaGetAll(chrome.storage.local)
-          ]);
-          await storageAreaSet(chrome.storage.sync, { ...currentSync, ...importedSync });
-          await storageAreaSet(chrome.storage.local, { ...currentLocal, ...importedLocal });
-          writeImportedLocalStorage(importedLocalStorage, false);
-        }
-
-        loadSettings();
-        syncThemeSwatchUI(document.getElementById("opt-theme-mode")?.value || "gemma-amethyst");
+        await performFullBackupImport(payload, replaceExisting);
         gemToast("Full backup imported successfully.", { type: "success", durationMs: 2800 });
         closeModal();
       } catch (err) {

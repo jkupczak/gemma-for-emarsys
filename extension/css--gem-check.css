@@ -29,10 +29,53 @@
   padding: 14px 18px;
 }
 
+.gem-gemma-check__header-lead {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gem-gemma-check__title-group {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.gem-gemma-check__title-icon {
+  align-items: center;
+  color: var(--token-icon-default-text, #344054);
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 22px;
+  justify-content: center;
+  width: 22px;
+}
+
+.gem-gemma-check__title-icon svg {
+  display: block;
+  fill: currentColor;
+  height: 22px;
+  width: 22px;
+}
+
 .gem-gemma-check__title {
   font-size: 18px;
   font-weight: 600;
   margin: 0;
+}
+
+.gem-gemma-check__summary {
+  color: var(--token-font-muted, #667085);
+  font-size: 13px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.gem-gemma-check__summary[hidden] {
+  display: none;
 }
 
 .gem-gemma-check__header-actions {
@@ -44,12 +87,33 @@
   justify-content: flex-end;
 }
 
-.gem-gemma-check__sort-toggle {
+.gem-gemma-check__sort-toggle,
+.gem-gemma-check__refresh-all-btn {
   font-size: 12px;
 }
 
 .gem-gemma-check__close {
   flex-shrink: 0;
+  font-size: 18px;
+  height: 32px;
+  line-height: 1;
+  min-width: 32px;
+  padding: 0;
+  width: 32px;
+}
+
+.gem-gemma-check__preflight-warning {
+  background: color-mix(in srgb, var(--token-warning-text, #b45309) 12%, var(--token-box-default-background, #fff));
+  border-bottom: 1px solid color-mix(in srgb, var(--token-warning-text, #b45309) 28%, transparent);
+  color: var(--token-warning-text, #b45309);
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 18px;
+}
+
+.gem-gemma-check__preflight-warning[hidden] {
+  display: none;
 }
 
 .gem-gemma-check__body {
@@ -59,11 +123,109 @@
   padding: 0 0 18px;
 }
 
+.gem-gemma-check__body--status {
+  align-items: safe center;
+  display: flex;
+  justify-content: center;
+  padding: 18px;
+}
+
+.gem-gemma-check__progress {
+  max-width: 440px;
+  text-align: center;
+  width: 100%;
+}
+
+.gem-gemma-check__progress-title {
+  color: var(--token-font-default, #1a1a1a);
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.gem-gemma-check__progress-detail {
+  color: var(--token-font-muted, #667085);
+  font-size: 14px;
+  margin: 6px 0 0;
+}
+
+.gem-gemma-check__progress-track {
+  background: var(--token-box-default-border, rgba(0, 0, 0, 0.12));
+  border-radius: 999px;
+  height: 6px;
+  margin: 16px 0 0;
+  overflow: hidden;
+}
+
+.gem-gemma-check__progress-bar {
+  background: var(--token-button-highlight-background, #667eea);
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+.gem-gemma-check__progress-bar--indeterminate {
+  animation: gem-check-progress-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes gem-check-progress-slide {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.gem-gemma-check__progress-list {
+  list-style: none;
+  margin: 16px 0 0;
+  max-height: min(40vh, 320px);
+  overflow: auto;
+  padding: 0;
+  text-align: left;
+}
+
+.gem-gemma-check__progress-item {
+  align-items: baseline;
+  border-top: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.08));
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 2px;
+}
+
+.gem-gemma-check__progress-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-gemma-check__progress-current {
+  color: var(--token-font-muted, #667085);
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.gem-gemma-check__progress-state {
+  color: var(--token-font-muted, #667085);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.gem-gemma-check__progress-item--failed .gem-gemma-check__progress-state {
+  color: var(--token-warning-text, #b45309);
+}
+
 .gem-gemma-check__loading,
 .gem-gemma-check__empty {
   color: var(--token-font-muted, #667085);
   font-size: 14px;
+  margin: 0;
   padding: 24px 18px;
+  text-align: center;
 }
 
 .gem-gemma-check__table-wrap {
@@ -79,6 +241,13 @@
   table-layout: auto;
 }
 
+.gem-gemma-check__table thead {
+  background: var(--token-box-default-background, #fff);
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
 .gem-gemma-check__table thead th {
   background: var(--token-box-default-background, #fff);
   border-bottom: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.12));
@@ -88,16 +257,10 @@
 }
 
 .gem-gemma-check__table thead tr:first-child th {
-  position: sticky;
-  top: 0;
-  z-index: 4;
   box-shadow: 0 1px 0 var(--token-box-default-border, rgba(0, 0, 0, 0.12));
 }
 
 .gem-gemma-check__table thead tr:nth-child(2) th {
-  position: sticky;
-  top: var(--gem-check-head-row2-top, 42px);
-  z-index: 3;
   font-size: 11px;
   font-weight: 500;
   color: var(--token-font-muted, #667085);
@@ -123,10 +286,36 @@
   ) !important;
 }
 
-.gem-gemma-check__section-spacer th,
-.gem-gemma-check__section-spacer td {
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row td.gem-gemma-check__cell-match-dim,
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row--alt td.gem-gemma-check__cell-match-dim {
+  opacity: 0.38;
+}
+
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row td.gem-gemma-check__cell-preflight-error,
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row--alt td.gem-gemma-check__cell-preflight-error {
+  background: color-mix(
+    in srgb,
+    var(--token-danger, #b42318) 22%,
+    var(--token-box-default-background, #fff)
+  );
+}
+
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row td.gem-gemma-check__cell-preflight-error.gem-gemma-check__cell-match-hover,
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row--alt td.gem-gemma-check__cell-preflight-error.gem-gemma-check__cell-match-hover {
+  background: color-mix(
+    in srgb,
+    var(--token-primary, #2563eb) 16%,
+    color-mix(in srgb, var(--token-danger, #b42318) 28%, var(--token-box-default-background, #fff))
+  ) !important;
+}
+
+.gem-gemma-check__table .gem-gemma-check__section-spacer th,
+.gem-gemma-check__table .gem-gemma-check__section-spacer td {
   background: var(--token-box-default-background, #fff);
   border: none;
+  border-bottom: none;
+  border-left: 0;
+  border-right: 0;
   line-height: 0;
   padding: 12px 0 0;
   vertical-align: top;
@@ -134,7 +323,7 @@
 
 .gem-gemma-check__section-spacer-label {
   background: var(--token-box-default-background, #fff);
-  box-shadow: 1px 0 0 var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+  box-shadow: none;
   left: 0;
   position: sticky;
   z-index: 3;
@@ -156,9 +345,9 @@
 
 .gem-gemma-check__section-label {
   background: var(--gem-check-section-bg, color-mix(in srgb, #667085 7%, #fff));
-  box-shadow: 1px 0 0 var(--token-box-default-border, rgba(0, 0, 0, 0.1));
-  color: var(--token-font-muted, #667085);
-  font-size: 11px;
+  box-shadow: none;
+  color: var(--token-font-default, #1f2937);
+  font-size: 16px;
   font-weight: 700;
   left: 0;
   letter-spacing: 0.05em;
@@ -188,6 +377,8 @@
 .gem-gemma-check__table th,
 .gem-gemma-check__table td {
   border-bottom: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.08));
+  border-left: 0;
+  border-right: 0;
   padding: 8px 10px;
   text-align: left;
   vertical-align: top;
@@ -222,11 +413,11 @@
 .gem-gemma-check__table thead tr:nth-child(2) .gem-gemma-check__row-label {
   left: 0;
   position: sticky;
-  top: var(--gem-check-head-row2-top, 42px);
   z-index: 5;
 }
 
 .gem-gemma-check__campaign-head {
+  position: relative;
   text-align: center;
 }
 
@@ -399,6 +590,10 @@
   font-weight: 700;
 }
 
+.gem-gemma-check__cell-preflight-error .gem-gemma-check__cell-preflight-alert {
+  color: color-mix(in srgb, var(--token-danger, #b42318) 88%, #3b0a08);
+}
+
 .gem-gemma-check__cell-text {
   white-space: pre-wrap;
 }
@@ -415,6 +610,15 @@
   word-break: break-word;
 }
 
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row td.gem-gemma-check__cell-match-hover .gem-gemma-check__inline-token,
+.gem-gemma-check__table tbody tr.gem-gemma-check__data-row--alt td.gem-gemma-check__cell-match-hover .gem-gemma-check__inline-token {
+  background: color-mix(
+    in srgb,
+    #3f74b0 42%,
+    color-mix(in srgb, var(--token-primary, #2563eb) 16%, var(--token-box-default-background, #fff))
+  );
+}
+
 .gem-gemma-check__cell-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
@@ -422,11 +626,11 @@
   white-space: pre-wrap;
 }
 
-.gem-gemma-check__group-boundary {
+.gem-gemma-check__table .gem-gemma-check__group-boundary {
   border-left: 2px solid var(--token-box-default-border, rgba(0, 0, 0, 0.18));
 }
 
-.gem-gemma-check__group-boundary-end {
+.gem-gemma-check__table .gem-gemma-check__group-boundary-end {
   border-right: 2px solid var(--token-box-default-border, rgba(0, 0, 0, 0.18));
 }
 
@@ -440,12 +644,142 @@
   z-index: 4;
 }
 
+.gem-gemma-check__backpack-modal {
+  align-items: center;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: absolute;
+  z-index: 6;
+}
+
+.gem-gemma-check__backpack-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 95vh;
+  max-height: 95vh;
+  max-width: min(92vw, 1200px);
+  width: 100%;
+}
+
+.gem-gemma-check__backpack-header {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.12));
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 16px;
+}
+
+.gem-gemma-check__backpack-header-text {
+  min-width: 0;
+}
+
+.gem-gemma-check__backpack-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.gem-gemma-check__backpack-subtitle {
+  color: var(--token-font-muted, #667085);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.gem-gemma-check__backpack-close {
+  flex-shrink: 0;
+  font-size: 18px;
+  height: 32px;
+  line-height: 1;
+  min-width: 32px;
+  padding: 0;
+  width: 32px;
+}
+
+.gem-gemma-check__backpack-json {
+  background: var(--token-input-default-background);
+  border: 0;
+  color: var(--token-font-default, #1f2937);
+  flex: 1 1 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  margin: 0;
+  min-height: 200px;
+  overflow: auto;
+  padding: 14px 16px;
+  white-space: pre;
+  word-break: break-word;
+}
+
+.gem-gemma-check__backpack-footer {
+  border-top: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.12));
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding: 12px 16px;
+}
+
 .gem-gemma-check__rows-panel {
   display: flex;
   flex-direction: column;
-  max-height: min(70vh, 520px);
+  max-height: min(78vh, 640px);
   max-width: min(92vw, 420px);
   width: 100%;
+}
+
+.gem-gemma-check__edit-rows-panel {
+  max-height: min(82vh, 680px);
+  max-width: min(92vw, 820px);
+}
+
+.gem-gemma-check__edit-rows-section-title {
+  color: var(--token-font-default, #1f2937);
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.gem-gemma-check__edit-rows-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(280px, 1.15fr);
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.gem-gemma-check__edit-rows-column {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.gem-gemma-check__edit-rows-custom {
+  border-left: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+}
+
+.gem-gemma-check__visible-rows-list {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .gem-gemma-check__edit-rows-body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .gem-gemma-check__edit-rows-column {
+    overflow: visible;
+  }
+
+  .gem-gemma-check__edit-rows-custom {
+    border-left: none;
+    border-top: 1px solid var(--token-box-default-border, rgba(0, 0, 0, 0.1));
+  }
 }
 
 .gem-gemma-check__rows-header {
@@ -586,4 +920,27 @@
   color: var(--token-danger, #b42318);
   font-size: 12px;
   margin: 0 0 8px;
+}
+
+.gem-gemma-check__match-count {
+  align-items: center;
+  background: var(--token-static-700, #2563eb);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  color: #fff;
+  display: flex;
+  font-size: 14px;
+  font-weight: 700;
+  min-height: 22px;
+  justify-content: center;
+  line-height: 1;
+  min-width: 22px;
+  padding: 6px 10px;
+  pointer-events: none;
+  position: fixed;
+  z-index: 30;
+}
+
+.gem-gemma-check__match-count[hidden] {
+  display: none;
 }
